@@ -1,0 +1,108 @@
+/**
+ * @NApiVersion 2.1
+ * @NModuleScope SameAccount
+ */
+define([], () => {
+  function csvCell(val) {
+    if (val === null || val === undefined) return '';
+    const s = String(val);
+    if (/[",\r\n]/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  function rowsToCsv(columns, rows) {
+    const cols = Array.isArray(columns) ? columns : [];
+    const header = cols.map((c) => csvCell(typeof c === 'object' ? (c.label || c.key) : c)).join(',');
+    const keys = cols.map((c) => (typeof c === 'object' ? c.key : c));
+    const lines = [header];
+    for (const row of rows || []) {
+      lines.push(keys.map((k) => csvCell(row[k])).join(','));
+    }
+    // Include UTF-8 BOM so Microsoft Excel on Windows opens Chinese text cleanly
+    return `\uFEFF${lines.join('\r\n')}`;
+  }
+
+  function normalizeCanvas(raw, meta = {}) {
+    if (!raw || typeof raw !== 'object') return null;
+    const version = Number(meta.version || raw.version || 1);
+    const kpis = Array.isArray(raw.kpis) ? raw.kpis.slice(0, 6).map((k) => ({
+      label: String(k.label || ''),
+      value: String(k.value ?? ''),
+      sub: String(k.sub || ''),
+      tone: ['neutral', 'positive', 'warning', 'danger'].includes(k.tone) ? k.tone : 'neutral'
+    })) : [];
+    const charts = Array.isArray(raw.charts) ? raw.charts.slice(0, 4).map((ch) => ({
+      type: ['bar', 'line', 'pie'].includes(String(ch.type || '').toLowerCase()) ? String(ch.type).toLowerCase() : 'bar',
+      title: String(ch.title || ''),
+      labels: Array.isArray(ch.labels) ? ch.labels.map(String) : [],
+      values: Array.isArray(ch.values) ? ch.values.map((v) => Number(v) || 0) : [],
+      unit: String(ch.unit || '')
+    })) : [];
+    const table = raw.table && Array.isArray(raw.table.columns) && Array.isArray(raw.table.rows) ? {
+      columns: raw.table.columns.map((c) => typeof c === 'string' ? { key: c, label: c } : { key: String(c.key), label: String(c.label || c.key) }),
+      rows: raw.table.rows.slice(0, 200)
+    } : null;
+
+    return {
+      title: String(raw.title || meta.title || 'AI Canvas 分析视图'),
+      summary: String(raw.summary || ''),
+      version,
+      timestamp: meta.timestamp || new Date().toISOString(),
+      sourceSql: String(raw.sourceSql || meta.sourceSql || ''),
+      kpis,
+      charts,
+      table
+    };
+  }
+
+  function formatCompactNumber(num) {
+    const n = Number(num || 0);
+    if (Math.abs(n) >= 10000) return `${(n / 10000).toFixed(2)}万`;
+    return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+
+  function buildAutoCanvasFromQuery({ title, summary, rows, sql, previousVersion = 0, labelKey, valueKey }) {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const keys = Object.keys(rows[0]);
+    const numericKeys = keys.filter((k) => rows.some((r) => typeof r[k] === 'number' && !isNaN(r[k])) && !/(^id$|_id$|^entity$|^item$|^subsidiary$)/i.test(k));
+    const textKeys = keys.filter((k) => !numericKeys.includes(k));
+    const lblKey = labelKey || textKeys[0] || keys[0];
+    const valKey = valueKey || numericKeys.find((k) => /amount|total|remaining|balance|qty|quantity|days/i.test(k)) || numericKeys[0];
+
+    const kpis = [{ label: '记录数', value: String(rows.length), sub: 'Rows Returned', tone: 'neutral' }];
+    if (valKey) {
+      const total = rows.reduce((s, r) => s + (Number(r[valKey]) || 0), 0);
+      const maxVal = Math.max(...rows.map((r) => Number(r[valKey]) || 0));
+      kpis.push({ label: `${valKey} 合计`, value: formatCompactNumber(total), sub: `Total ${valKey}`, tone: total < 0 ? 'danger' : 'positive' });
+      kpis.push({ label: `${valKey} 峰值`, value: formatCompactNumber(maxVal), sub: `Max ${valKey}`, tone: 'warning' });
+    }
+
+    const charts = [];
+    if (lblKey && valKey) {
+      const top = rows.slice(0, 10);
+      charts.push({
+        type: /date|period|month/i.test(lblKey) ? 'line' : 'bar',
+        title: `${valKey} 按 ${lblKey} 分布`,
+        labels: top.map((r) => String(r[lblKey] ?? '')),
+        values: top.map((r) => Number(r[valKey]) || 0),
+        unit: ''
+      });
+    }
+
+    return normalizeCanvas({
+      title: title || '查询分析画布',
+      summary: summary || `共返回 ${rows.length} 条记录`,
+      sourceSql: sql || '',
+      kpis,
+      charts,
+      table: {
+        columns: keys.map((k) => ({ key: k, label: k })),
+        rows
+      }
+    }, { version: previousVersion + 1 });
+  }
+
+  return { rowsToCsv, normalizeCanvas, buildAutoCanvasFromQuery };
+});
