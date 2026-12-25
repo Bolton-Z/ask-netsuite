@@ -46,6 +46,8 @@ test('E2E 1: Finance AR aging chat produces AI Canvas (KPIs, chart, 7 rows) and 
   assert.ok(res.data.canvas.kpis.length >= 2);
   assert.ok(res.data.canvas.charts.length >= 1);
   assert.equal(res.data.canvas.table.rows.length, 7);
+  assert.ok(res.data.assistantMessage.content.includes('7 笔未结逾期应收发票'));
+  assert.ok(res.data.assistantMessage.content.includes('INV-2026-088'));
 
   const csvRes = await callApi('export_csv', {
     columns: res.data.canvas.table.columns,

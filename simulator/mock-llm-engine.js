@@ -36,10 +36,11 @@ function createMockLlmHandler() {
     // Round 2: synthesize response after real ERP tool execution
     if (toolResults.length > 0) {
       const tr = toolResults[0];
+      const toolName = tr.name || (tr.call && tr.call.name) || '';
       const out = (tr.outputs && tr.outputs[0]) || {};
       const cite = docs.length ? [{ documentIds: [String(docs[0].id)], text: isEn ? 'Referenced internal SOP from Knowledge Base' : '已引用企业知识库相关 SOP 规范' }] : [];
 
-      if (tr.name === 'run_suiteql') {
+      if (toolName === 'run_suiteql') {
         const rows = Array.isArray(out.rows) ? out.rows : [];
         if (out.ok === false) {
           return {
@@ -88,7 +89,7 @@ function createMockLlmHandler() {
         };
       }
 
-      if (tr.name === 'propose_create_record' || tr.name === 'propose_transform_record' || tr.name === 'propose_update_record' || tr.name === 'propose_create_saved_search') {
+      if (toolName === 'propose_create_record' || toolName === 'propose_transform_record' || toolName === 'propose_update_record' || toolName === 'propose_create_saved_search') {
         if (!out.ok) {
           return {
             text: isEn ? `Cannot prepare approval card: ${out.error}` : `无法生成审批卡：${out.error}`,
@@ -100,13 +101,13 @@ function createMockLlmHandler() {
         return {
           text: isEn
             ? `Prepared protected approval card **${(pa.preview && pa.preview.title) || pa.action_type}**. Please review the fields and click **Approve & Execute** to run under your NetSuite role permissions.`
-            : `已为您生成两阶段安全审批卡：**${(pa.preview && pa.preview.title) || pa.action_type}**。\n\n请核对下方字段差异${tr.name === 'propose_create_saved_search' ? '及预演样本结果' : ''}，确认无误后点击 **「确认执行」**，系统将以您当前 NetSuite 角色权限执行并写入审计日志。`,
+            : `已为您生成两阶段安全审批卡：**${(pa.preview && pa.preview.title) || pa.action_type}**。\n\n请核对下方字段差异${toolName === 'propose_create_saved_search' ? '及预演样本结果' : ''}，确认无误后点击 **「确认执行」**，系统将以您当前 NetSuite 角色权限执行并写入审计日志。`,
           model, toolCalls: [], citations: cite,
           usage: { promptTokens: 340, completionTokens: 95, totalTokens: 435 }
         };
       }
 
-      if (tr.name === 'generate_sdf_change_pack') {
+      if (toolName === 'generate_sdf_change_pack') {
         if (!out.ok) {
           return {
             text: isEn ? `SDF generation blocked: ${out.error}` : `无法生成 SDF 变更包：${out.error}`,
@@ -125,7 +126,7 @@ function createMockLlmHandler() {
         };
       }
 
-      if (tr.name === 'propose_suitescript') {
+      if (toolName === 'propose_suitescript') {
         return {
           text: out.ok
             ? (isEn ? `Generated SuiteScript 2.1 draft and approval card. Review the code and approve to save it into File Cabinet.` : `已生成 **SuiteScript 2.1** 脚本并创建保存审批卡，核对无误后点击 **「确认执行」** 即可写入 File Cabinet \`/SuiteScripts/\`。`)
@@ -135,7 +136,7 @@ function createMockLlmHandler() {
         };
       }
 
-      if (tr.name === 'diagnose_script_logs') {
+      if (toolName === 'diagnose_script_logs') {
         const logs = Array.isArray(out.logs) ? out.logs : [];
         const errList = logs.map((l) => `- \`${l.scriptid}\` (${l.type}): **${l.title}** — ${l.detail}`).join('\n');
         return {
@@ -149,7 +150,7 @@ function createMockLlmHandler() {
         };
       }
 
-      if (tr.name === 'search_knowledge_base') {
+      if (toolName === 'search_knowledge_base') {
         const matched = Array.isArray(out.docs) ? out.docs : [];
         return {
           text: matched.length
