@@ -30,11 +30,11 @@
     const labels = chart.labels || [];
     const values = (chart.values || []).map((v) => Number(v) || 0);
     const W = 400;
-    const H = 220;
+    const H = 232;
     const padL = 44;
     const padR = 14;
     const padT = 30;
-    const padB = 46;
+    const padB = 56;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const maxV = Math.max(1, ...values.map((v) => Math.abs(v)));
@@ -61,7 +61,7 @@
       bars += `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="3" fill="${color}">`;
       bars += `<title>${esc(lbl)}: ${esc(fmtVal(v))}${unit}</title></rect>`;
       bars += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="8.5" fill="#3F3A34">${esc(fmtVal(v))}</text>`;
-      bars += `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 22}" text-anchor="middle" font-size="9" fill="#6A635B" transform="rotate(-18 ${(x + barW / 2).toFixed(1)} ${H - 22})">${esc(shortLabel(lbl, 10))}</text></g>`;
+      bars += `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 28}" text-anchor="middle" font-size="8.5" fill="#6A635B" transform="rotate(-22 ${(x + barW / 2).toFixed(1)} ${H - 28})">${esc(shortLabel(lbl, 14))}</text></g>`;
     });
 
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.title || 'Bar chart')}">` +

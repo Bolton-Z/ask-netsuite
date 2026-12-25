@@ -1136,7 +1136,7 @@ body.has-sim-bar #askns-root {
 
 .ns-toast {
   position: fixed;
-  bottom: 20px;
+  top: 58px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--ink);
@@ -1207,7 +1207,14 @@ body.mode-drawer .ns-sidebar.open { transform: translateX(0); }
 body.mode-drawer .ns-menu-toggle { display: inline-flex; }
 body.mode-drawer .ns-user-pill { display: none; }
 body.mode-drawer .ns-messages { padding: 12px 14px; }
+body.mode-drawer .ns-welcome { padding: 14px 4px 8px; }
+body.mode-drawer .ns-welcome h1 { font-size: 18px; line-height: 1.35; }
 body.mode-drawer .ns-composer-wrap { padding: 8px 12px 12px; }
+body.mode-drawer .ns-composer-bar { flex-wrap: nowrap; gap: 6px; }
+body.mode-drawer .ns-composer-left { flex-wrap: nowrap; flex: 1; min-width: 0; gap: 4px; }
+body.mode-drawer #ns-provider-sel { flex: 1; min-width: 0; max-width: 148px; }
+body.mode-drawer #ns-effort-sel { flex-shrink: 0; }
+body.mode-drawer .ns-btn-send { white-space: nowrap; flex-shrink: 0; padding: 6px 12px; }
 body.mode-drawer .ns-canvas-pane {
   position: fixed;
   inset: 0;

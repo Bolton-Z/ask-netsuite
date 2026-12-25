@@ -292,6 +292,8 @@
       });
       state.sending = false;
       if (!res.ok) {
+        state.messages = state.messages.filter((m) => m.id !== tempUserMsg.id);
+        if (overrideText === undefined) state.draftText = text;
         showToast((res.error && res.error.message) || t('发送失败', 'Failed to send'), true);
         render();
         return;
@@ -327,6 +329,8 @@
       scrollChatBottom();
     } catch (e) {
       state.sending = false;
+      state.messages = state.messages.filter((m) => m.id !== tempUserMsg.id);
+      if (overrideText === undefined) state.draftText = text;
       showToast(e.message || 'Network error', true);
       render();
     }
