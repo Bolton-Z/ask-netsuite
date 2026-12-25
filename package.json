@@ -1,0 +1,16 @@
+{
+  "name": "ask-netsuite",
+  "version": "1.0.0",
+  "description": "Ask NetSuite — Ask Oracle-inspired AI Assistant for NetSuite Classic UI (N/llm + Multi-Provider APIs, SDF ACP + Local Sandbox Simulator)",
+  "private": false,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "simulate": "node simulator/server.js",
+    "validate-sdf": "node scripts/validate-sdf.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}
