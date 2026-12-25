@@ -1,0 +1,311 @@
+/**
+ * @NApiVersion 2.1
+ * @NModuleScope SameAccount
+ */
+define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext'], (llm, runtime, log, configService, extAdapters) => {
+  const DEFAULT_NS_MODEL = 'cohere.command-a-03-2025';
+  const VISION_NS_MODEL = 'cohere.command-a-vision';
+
+  function getQuotaStatus() {
+    let aiUnitsRemaining = null;
+    try {
+      if (llm && typeof llm.getRemainingUsage === 'function') {
+        aiUnitsRemaining = llm.getRemainingUsage();
+      }
+    } catch (e) {
+      log.debug('getRemainingUsage error', e.message);
+    }
+    const settings = configService.getSettings();
+    return {
+      aiUnitsRemaining,
+      warnThreshold: settings.ai_unit_warn_threshold,
+      isLow: aiUnitsRemaining !== null && aiUnitsRemaining <= settings.ai_unit_warn_threshold,
+      governanceRemaining: runtime.getCurrentScript().getRemainingUsage()
+    };
+  }
+
+  function resolveNsModelFamily(modelId) {
+    const id = String(modelId || '').toLowerCase();
+    if (id.includes('vision')) return llm.ModelFamily.COHERE_COMMAND_VISION;
+    if (id.includes('gpt-oss')) return llm.ModelFamily.GPT_OSS;
+    if (id.includes('gemini') && id.includes('lite')) return llm.ModelFamily.GEMINI_FLASH_LITE;
+    if (id.includes('gemini')) return llm.ModelFamily.GEMINI_FLASH;
+    return llm.ModelFamily.COHERE_COMMAND;
+  }
+
+  function resolveProvider(preferredId) {
+    const settings = configService.getSettings();
+    const all = configService.listProviders({ includeServerSecret: true }).filter((p) => p.is_active);
+    if (preferredId) {
+      const found = all.find((p) => p.id === String(preferredId));
+      if (found) return found;
+    }
+    if (settings.default_provider) {
+      const found = all.find((p) => p.id === String(settings.default_provider));
+      if (found) return found;
+    }
+    return all[0] || {
+      id: 'default_ns_llm',
+      name: 'NetSuite 原生 N/llm (Cohere Command A)',
+      provider_type: 'NS_LLM',
+      model_id: DEFAULT_NS_MODEL,
+      supports_tools: true,
+      supports_rag: true,
+      supports_vision: false,
+      supports_json_schema: true
+    };
+  }
+
+  function resolveVisionProvider() {
+    const settings = configService.getSettings();
+    const all = configService.listProviders({ includeServerSecret: true }).filter((p) => p.is_active);
+    if (settings.vision_provider) {
+      const found = all.find((p) => p.id === String(settings.vision_provider));
+      if (found) return found;
+    }
+    const vis = all.find((p) => p.supports_vision);
+    if (vis) return vis;
+    return {
+      id: 'default_ns_vision',
+      name: 'NetSuite 原生 Vision',
+      provider_type: 'NS_LLM',
+      model_id: VISION_NS_MODEL,
+      supports_vision: true
+    };
+  }
+
+  function resolveFallbackProvider(primaryId) {
+    const settings = configService.getSettings();
+    if (!settings.fallback_provider || String(settings.fallback_provider) === String(primaryId)) return null;
+    const all = configService.listProviders({ includeServerSecret: true }).filter((p) => p.is_active);
+    return all.find((p) => p.id === String(settings.fallback_provider)) || null;
+  }
+
+  function buildNsTools(toolDefs) {
+    return (toolDefs || []).map((td) => llm.createTool({
+      name: td.name,
+      description: td.description || '',
+      parameters: (td.parameters || []).map((p) => llm.createToolParameter({
+        name: p.name,
+        description: p.description || '',
+        type: p.type || llm.ToolParameterType.STRING
+      }))
+    }));
+  }
+
+  function callNsLlm(provider, options) {
+    const modelFamily = resolveNsModelFamily(provider.model_id);
+    const isCohereCmd = modelFamily === llm.ModelFamily.COHERE_COMMAND;
+    const req = {
+      modelFamily,
+      modelParameters: {
+        temperature: options.temperature !== undefined ? options.temperature : (provider.temperature !== undefined ? provider.temperature : 0.2),
+        maxTokens: options.maxTokens || provider.max_tokens || 2000
+      },
+      timeout: options.timeoutMs || provider.timeout_ms || 30000
+    };
+    if (modelFamily === llm.ModelFamily.GPT_OSS && options.effort && options.effort !== 'AUTO') {
+      req.modelParameters.reasoningEffort = llm.ReasoningEffort[options.effort] || llm.ReasoningEffort.MEDIUM;
+    }
+    if (options.preamble) req.preamble = String(options.preamble);
+    if (Array.isArray(options.chatHistory) && options.chatHistory.length) {
+      req.chatHistory = options.chatHistory.map((m) => llm.createChatMessage({ role: m.role, text: String(m.text || '') }));
+    }
+    if (options.imageFile && modelFamily === llm.ModelFamily.COHERE_COMMAND_VISION) {
+      req.image = options.imageFile;
+      req.prompt = String(options.prompt || '请提取并描述图片中的关键业务信息、数字和表格内容。');
+      // Vision cannot take documents or tools
+    } else if (Array.isArray(options.toolResults) && options.toolResults.length) {
+      req.toolResults = options.toolResults.map((tr) => llm.createToolResult({
+        call: tr.rawCall || { name: tr.name, parameters: tr.parameters || {} },
+        outputs: Array.isArray(tr.outputs) ? tr.outputs : [{ result: tr.outputs }]
+      }));
+      if (Array.isArray(options.tools) && options.tools.length) {
+        req.tools = buildNsTools(options.tools);
+      }
+    } else {
+      req.prompt = String(options.prompt || '');
+      if (Array.isArray(options.tools) && options.tools.length && modelFamily !== llm.ModelFamily.COHERE_COMMAND_VISION) {
+        req.tools = buildNsTools(options.tools);
+      }
+      if (Array.isArray(options.documents) && options.documents.length && isCohereCmd) {
+        req.documents = options.documents.map((d) => llm.createDocument({ id: String(d.id), data: String(d.data) }));
+      }
+    }
+
+    // Strict mutual-exclusion guard: NEVER send responseFormat alongside documents, tools, or toolResults
+    const hasMutuallyExclusive = Boolean((req.documents && req.documents.length) || (req.tools && req.tools.length) || (req.toolResults && req.toolResults.length));
+    if (options.responseFormat && !hasMutuallyExclusive && modelFamily !== llm.ModelFamily.COHERE_COMMAND_VISION) {
+      req.responseFormat = options.responseFormat;
+    }
+
+    const start = Date.now();
+    const res = llm.generateText(req);
+    const latencyMs = Date.now() - start;
+    return {
+      text: res.text || '',
+      toolCalls: (res.toolCalls || []).map((tc) => ({
+        name: tc.name,
+        parameters: tc.parameters || {},
+        rawCall: tc
+      })),
+      citations: (res.citations || []).map((c) => ({
+        documentIds: c.documentIds || [],
+        start: c.start,
+        end: c.end,
+        text: c.text || ''
+      })),
+      chatHistory: res.chatHistory || [],
+      usage: res.usage ? {
+        promptTokens: res.usage.promptTokens || 0,
+        completionTokens: res.usage.completionTokens || 0,
+        totalTokens: res.usage.totalTokens || 0
+      } : null,
+      provider: provider.name,
+      providerType: 'NS_LLM',
+      model: res.model || modelFamily,
+      latencyMs
+    };
+  }
+
+  function extractImageContext(options) {
+    const visProv = resolveVisionProvider();
+    const visionPrompt = options.visionPrompt || '请识别并完整提取该图片/单据截图中的所有文字、金额、日期、单号、表格明细与关键异常信息。';
+    if (visProv.provider_type === 'NS_LLM') {
+      if (!options.imageFile) {
+        return { text: '[图片解析跳过：需要 N/file 图片对象送入 Cohere Command A Vision]', model: visProv.model_id };
+      }
+      const res = callNsLlm(visProv, { prompt: visionPrompt, imageFile: options.imageFile, maxTokens: 800 });
+      return { text: res.text, model: res.model, usage: res.usage };
+    }
+    const res = extAdapters.callExternalProvider(visProv, {
+      prompt: visionPrompt,
+      imageData: options.imageData,
+      maxTokens: 800
+    }, { isSimulator: configService.isLocalSimulator() });
+    return { text: res.text, model: res.model, usage: res.usage };
+  }
+
+  function generate(options) {
+    const primary = resolveProvider(options.providerId);
+    let workingOptions = Object.assign({}, options);
+    let visionNote = null;
+
+    // Two-step Vision pipeline if image attached and primary cannot handle Vision together with RAG/Tools
+    const hasImage = Boolean(options.imageFile || (options.imageData && options.imageData.base64));
+    const needsTwoStepVision = hasImage && (
+      primary.provider_type === 'NS_LLM' ||
+      !primary.supports_vision
+    );
+    if (needsTwoStepVision) {
+      try {
+        const extracted = extractImageContext(options);
+        visionNote = { model: extracted.model, summary: extracted.text };
+        workingOptions.prompt = `${options.prompt || ''}\n\n[附带图片解析结果 (${extracted.model})]:\n${extracted.text}`;
+        delete workingOptions.imageFile;
+        delete workingOptions.imageData;
+      } catch (ve) {
+        log.error('Vision step failed', ve.message);
+        visionNote = { error: ve.message };
+      }
+    }
+
+    try {
+      const result = primary.provider_type === 'NS_LLM'
+        ? callNsLlm(primary, workingOptions)
+        : extAdapters.callExternalProvider(primary, workingOptions, { isSimulator: configService.isLocalSimulator() });
+      result.visionNote = visionNote;
+      result.fallbackUsed = false;
+      return result;
+    } catch (err) {
+      const errCode = String(err.name || err.code || '');
+      const isParallelOrQuota = errCode === 'MAXIMUM_PARALLEL_REQUESTS_LIMIT_EXCEEDED' || /quota|ai unit|limit/i.test(String(err.message || ''));
+      const isUnexpectedToolErr = primary.provider_type === 'NS_LLM' && options.tools && options.tools.length && errCode === 'UNEXPECTED_ERROR';
+
+      log.error('Primary LLM call failed', { provider: primary.name, errCode, message: err.message });
+
+      if (isUnexpectedToolErr) {
+        return {
+          text: '',
+          toolCalls: [],
+          citations: [],
+          usage: null,
+          fallbackNeeded: 'STRUCTURED_TOOLS',
+          error: err.message,
+          provider: primary.name,
+          providerType: primary.provider_type,
+          model: primary.model_id
+        };
+      }
+
+      const fallback = resolveFallbackProvider(primary.id);
+      if (fallback && (isParallelOrQuota || errCode.startsWith('HTTP_') || errCode === 'UNEXPECTED_ERROR')) {
+        try {
+          const fbRes = fallback.provider_type === 'NS_LLM'
+            ? callNsLlm(fallback, workingOptions)
+            : extAdapters.callExternalProvider(fallback, workingOptions, { isSimulator: configService.isLocalSimulator() });
+          fbRes.fallbackUsed = true;
+          fbRes.fallbackReason = `${errCode}: ${err.message}`;
+          fbRes.visionNote = visionNote;
+          return fbRes;
+        } catch (fbErr) {
+          log.error('Fallback LLM call also failed', fbErr.message);
+        }
+      }
+      throw err;
+    }
+  }
+
+  function embed(inputs, options = {}) {
+    return llm.embed({
+      inputs: Array.isArray(inputs) ? inputs : [String(inputs)],
+      embedModelFamily: llm.EmbedModelFamily.COHERE_EMBED,
+      dimensions: options.dimensions || 256,
+      truncate: llm.Truncate.END
+    });
+  }
+
+  function reRank(prompt, documents, options = {}) {
+    return llm.reRank({
+      prompt: String(prompt || ''),
+      documents: (documents || []).slice(0, 1000),
+      topN: Math.min((documents || []).length || 1, options.topN || 5),
+      reRankModelFamily: llm.ReRankModelFamily.COHERE_RERANK
+    });
+  }
+
+  function testConnection(providerPayload) {
+    const start = Date.now();
+    try {
+      let prov = providerPayload;
+      if (providerPayload.id && !providerPayload.api_key && configService.isLocalSimulator()) {
+        const stored = configService.getProviderById(providerPayload.id, { includeServerSecret: true });
+        if (stored) prov = Object.assign({}, stored, providerPayload);
+      } else if (providerPayload.api_key && configService.isLocalSimulator()) {
+        prov = Object.assign({}, providerPayload, { _simulatorRawApiKey: providerPayload.api_key });
+      }
+      if (prov.provider_type !== 'NS_LLM') {
+        const urlCheck = configService.validateExternalUrl(prov.base_url, configService.isLocalSimulator());
+        if (!urlCheck.ok) {
+          return { ok: false, error: urlCheck.error, latencyMs: Date.now() - start };
+        }
+      }
+      const res = prov.provider_type === 'NS_LLM'
+        ? callNsLlm(prov, { prompt: 'Reply with OK only.', maxTokens: 16, temperature: 0 })
+        : extAdapters.callExternalProvider(prov, { prompt: 'Reply with OK only.', maxTokens: 16, temperature: 0 }, { isSimulator: configService.isLocalSimulator() });
+      return { ok: true, model: res.model, sample: String(res.text || '').slice(0, 80), latencyMs: Date.now() - start };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e), code: e.name || e.code || 'ERROR', latencyMs: Date.now() - start };
+    }
+  }
+
+  return {
+    generate,
+    embed,
+    reRank,
+    testConnection,
+    getQuotaStatus,
+    resolveProvider,
+    PROVIDER_PRESETS: extAdapters.PROVIDER_PRESETS
+  };
+});
