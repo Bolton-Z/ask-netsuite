@@ -137,7 +137,7 @@ function createMockNsEnv(options = {}) {
       sql = sql.slice(0, fetchMatch.index).trim();
     }
 
-    const fromMatch = sql.match(/^SELECT\s+([\s\S]+?)\s+FROM\s+([\w]+)(?:\s+(?:AS\s+)?[\w]+)?([\s\S]*)$/i);
+    const fromMatch = sql.match(/^SELECT\s+([\s\S]+?)\s+FROM\s+([\w]+)(?:\s+(?:AS\s+)?(?!WHERE\b|GROUP\b|ORDER\b|LEFT\b|RIGHT\b|INNER\b|FULL\b|JOIN\b)[\w]+)?([\s\S]*)$/i);
     if (!fromMatch) {
       return [];
     }
