@@ -1,0 +1,67 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { validateSdfProject } = require('../scripts/validate-sdf');
+
+const rootDir = path.resolve(__dirname, '..');
+const webDir = path.join(rootDir, 'src/FileCabinet/SuiteScripts/AskNetSuite/web');
+
+test('askns-zip produces valid CRC32, PK headers, EOCD, and UTF-8 Chinese filenames', () => {
+  const zip = require(path.join(webDir, 'askns-zip.js'));
+  // Standard IEEE CRC32 vector
+  assert.equal(zip.crc32('123456789'), 0xCBF43926);
+
+  const bytes = zip.createZipBytes([
+    { path: 'manifest.xml', content: '<manifest/>' },
+    { path: 'Objects/中文说明.txt', content: '测试 SDF 变更包内容' }
+  ]);
+  assert.ok(bytes instanceof Uint8Array);
+  // Local file header PK\x03\x04
+  assert.equal(bytes[0], 0x50);
+  assert.equal(bytes[1], 0x4B);
+  assert.equal(bytes[2], 0x03);
+  assert.equal(bytes[3], 0x04);
+  // End of Central Directory PK\x05\x06 (last 22 bytes)
+  const eocdOffset = bytes.length - 22;
+  assert.equal(bytes[eocdOffset], 0x50);
+  assert.equal(bytes[eocdOffset + 1], 0x4B);
+  assert.equal(bytes[eocdOffset + 2], 0x05);
+  assert.equal(bytes[eocdOffset + 3], 0x06);
+  // Entry count = 2
+  assert.equal(bytes[eocdOffset + 8], 2);
+  // UTF-8 filename preserved in archive bytes
+  const buf = Buffer.from(bytes);
+  assert.ok(buf.includes(Buffer.from('Objects/中文说明.txt', 'utf8')));
+});
+
+test('askns-charts renders bar, line, and pie SVGs and escapes XSS payloads', () => {
+  const charts = require(path.join(webDir, 'askns-charts.js'));
+  const xss = '<script>alert(1)</script>';
+  for (const type of ['bar', 'line', 'pie']) {
+    const svg = charts.renderChart({
+      type,
+      title: `Chart ${xss}`,
+      labels: [xss, '客户B', '客户C'],
+      values: [12000, 8500, 4200],
+      unit: 'CNY'
+    });
+    assert.ok(svg.startsWith('<svg '), `${type} should start with <svg`);
+    assert.ok(svg.endsWith('</svg>'), `${type} should end with </svg>`);
+    assert.ok(!svg.includes('<script>'), `${type} must escape <script>`);
+    assert.ok(svg.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  }
+});
+
+test('web JS files pass node --check syntax validation', () => {
+  for (const f of ['askns-charts.js', 'askns-zip.js', 'askns-app.js']) {
+    execFileSync(process.execPath, ['--check', path.join(webDir, f)]);
+  }
+});
+
+test('validate-sdf confirms zero external CDN URLs in web/', () => {
+  const res = validateSdfProject(rootDir);
+  assert.equal(res.ok, true, res.errors.join('; '));
+});
