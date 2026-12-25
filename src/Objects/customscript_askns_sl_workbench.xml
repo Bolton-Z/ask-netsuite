@@ -1,0 +1,17 @@
+<suitelet scriptid="customscript_askns_sl_workbench">
+  <description>Ask NetSuite Redwood Workbench and Drawer UI Suitelet</description>
+  <isinactive>F</isinactive>
+  <name>Ask NetSuite Workbench</name>
+  <notifyadmins>F</notifyadmins>
+  <notifyowner>T</notifyowner>
+  <scriptfile>[/SuiteScripts/AskNetSuite/entrypoints/sl_askns_workbench.js]</scriptfile>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_askns_sl_workbench">
+      <allroles>T</allroles>
+      <isdeployed>T</isdeployed>
+      <loglevel>AUDIT</loglevel>
+      <status>RELEASED</status>
+      <title>Ask NetSuite Workbench</title>
+    </scriptdeployment>
+  </scriptdeployments>
+</suitelet>

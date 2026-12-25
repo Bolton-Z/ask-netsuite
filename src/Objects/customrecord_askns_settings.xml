@@ -1,0 +1,102 @@
+<customrecordtype scriptid="customrecord_askns_settings">
+  <accesstype>USEPERMISSIONLIST</accesstype>
+  <allowattachments>F</allowattachments>
+  <allowinlinedeleting>F</allowinlinedeleting>
+  <allowinlinedetaching>F</allowinlinedetaching>
+  <allowinlineediting>F</allowinlineediting>
+  <allowmobileaccess>F</allowmobileaccess>
+  <allownumberingoverride>F</allownumberingoverride>
+  <allowquickadd>F</allowquickadd>
+  <allowquicksearch>F</allowquicksearch>
+  <allowuiaccess>T</allowuiaccess>
+  <description>Global Ask NetSuite settings and extension seams</description>
+  <enabledle>T</enabledle>
+  <enablekeywords>T</enablekeywords>
+  <enablemailmerge>F</enablemailmerge>
+  <enablenametranslation>F</enablenametranslation>
+  <enablenumbering>F</enablenumbering>
+  <enableoptimisticlocking>T</enableoptimisticlocking>
+  <enablesystemnotes>T</enablesystemnotes>
+  <hierarchical>F</hierarchical>
+  <includename>T</includename>
+  <isordered>F</isordered>
+  <recordname>Ask NetSuite Settings</recordname>
+  <showcreationdate>T</showcreationdate>
+  <showid>T</showid>
+  <showlastmodified>T</showlastmodified>
+  <showowner>T</showowner>
+  <customrecordcustomfields>
+    <customrecordcustomfield scriptid="custrecord_askns_set_def_prov">
+      <fieldtype>TEXT</fieldtype>
+      <label>Default Provider ID</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_vis_prov">
+      <fieldtype>TEXT</fieldtype>
+      <label>Vision Provider ID</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_fb_prov">
+      <fieldtype>TEXT</fieldtype>
+      <label>Fallback Provider ID</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_warn_ai">
+      <fieldtype>INTEGER</fieldtype>
+      <label>AI Units Warning Threshold</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_gov_floor">
+      <fieldtype>INTEGER</fieldtype>
+      <label>Governance Floor Units</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_max_rounds">
+      <fieldtype>INTEGER</fieldtype>
+      <label>Max Tool Rounds</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_drawer_en">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Drawer Enabled</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_drawer_recs">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Drawer Record Types JSON</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_trial_ro">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Allow Read-Only Trial</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_sidecar_url">
+      <fieldtype>TEXT</fieldtype>
+      <label>Sidecar Webhook URL</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_sidecar_sec">
+      <fieldtype>TEXT</fieldtype>
+      <label>Sidecar Secret ID</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_set_sidecar_sbx">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Sidecar Sandbox Only</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+  </customrecordcustomfields>
+</customrecordtype>

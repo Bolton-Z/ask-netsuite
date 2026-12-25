@@ -1,0 +1,90 @@
+<customrecordtype scriptid="customrecord_askns_skill">
+  <accesstype>USEPERMISSIONLIST</accesstype>
+  <allowattachments>F</allowattachments>
+  <allowinlinedeleting>F</allowinlinedeleting>
+  <allowinlinedetaching>F</allowinlinedetaching>
+  <allowinlineediting>F</allowinlineediting>
+  <allowmobileaccess>F</allowmobileaccess>
+  <allownumberingoverride>F</allownumberingoverride>
+  <allowquickadd>F</allowquickadd>
+  <allowquicksearch>F</allowquicksearch>
+  <allowuiaccess>T</allowuiaccess>
+  <description>Reusable role-based workflow skills</description>
+  <enabledle>T</enabledle>
+  <enablekeywords>T</enablekeywords>
+  <enablemailmerge>F</enablemailmerge>
+  <enablenametranslation>F</enablenametranslation>
+  <enablenumbering>F</enablenumbering>
+  <enableoptimisticlocking>T</enableoptimisticlocking>
+  <enablesystemnotes>T</enablesystemnotes>
+  <hierarchical>F</hierarchical>
+  <includename>T</includename>
+  <isordered>F</isordered>
+  <recordname>Ask NetSuite Skill</recordname>
+  <showcreationdate>T</showcreationdate>
+  <showid>T</showid>
+  <showlastmodified>T</showlastmodified>
+  <showowner>T</showowner>
+  <customrecordcustomfields>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_code">
+      <fieldtype>TEXT</fieldtype>
+      <label>Skill Code</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_name">
+      <fieldtype>TEXT</fieldtype>
+      <label>Skill Name</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_cat">
+      <fieldtype>TEXT</fieldtype>
+      <label>Category</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_desc">
+      <fieldtype>TEXTAREA</fieldtype>
+      <label>Description</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_inst">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Instructions</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_tools">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Tool Whitelist JSON</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_out">
+      <fieldtype>TEXT</fieldtype>
+      <label>Output Format</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_sys">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Is System Skill</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_owner">
+      <fieldtype>TEXT</fieldtype>
+      <label>Owner User ID</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_sk_hint">
+      <fieldtype>TEXTAREA</fieldtype>
+      <label>Prompt Hint</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+  </customrecordcustomfields>
+</customrecordtype>

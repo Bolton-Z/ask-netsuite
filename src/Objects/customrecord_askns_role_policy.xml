@@ -1,0 +1,90 @@
+<customrecordtype scriptid="customrecord_askns_role_policy">
+  <accesstype>USEPERMISSIONLIST</accesstype>
+  <allowattachments>F</allowattachments>
+  <allowinlinedeleting>F</allowinlinedeleting>
+  <allowinlinedetaching>F</allowinlinedetaching>
+  <allowinlineediting>F</allowinlineediting>
+  <allowmobileaccess>F</allowmobileaccess>
+  <allownumberingoverride>F</allownumberingoverride>
+  <allowquickadd>F</allowquickadd>
+  <allowquicksearch>F</allowquicksearch>
+  <allowuiaccess>T</allowuiaccess>
+  <description>Role-level access control and tool policies</description>
+  <enabledle>T</enabledle>
+  <enablekeywords>T</enablekeywords>
+  <enablemailmerge>F</enablemailmerge>
+  <enablenametranslation>F</enablenametranslation>
+  <enablenumbering>F</enablenumbering>
+  <enableoptimisticlocking>T</enableoptimisticlocking>
+  <enablesystemnotes>T</enablesystemnotes>
+  <hierarchical>F</hierarchical>
+  <includename>T</includename>
+  <isordered>F</isordered>
+  <recordname>Ask NetSuite Role Policy</recordname>
+  <showcreationdate>T</showcreationdate>
+  <showid>T</showid>
+  <showlastmodified>T</showlastmodified>
+  <showowner>T</showowner>
+  <customrecordcustomfields>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_role_id">
+      <fieldtype>TEXT</fieldtype>
+      <label>Role Script ID</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_role_name">
+      <fieldtype>TEXT</fieldtype>
+      <label>Role Name</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_access">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Can Access</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_write">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Can Write Records</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_search">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Can Create Saved Search</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_admin">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Can Use Admin Studio</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_upload">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Can Upload Files</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_rate">
+      <fieldtype>INTEGER</fieldtype>
+      <label>Hourly Rate Limit</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_skills">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Allowed Skill Categories JSON</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_askns_pol_providers">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Allowed Provider IDs JSON</label>
+      <storevalue>T</storevalue>
+      <showinlist>T</showinlist>
+    </customrecordcustomfield>
+  </customrecordcustomfields>
+</customrecordtype>

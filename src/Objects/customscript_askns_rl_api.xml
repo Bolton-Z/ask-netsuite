@@ -1,0 +1,17 @@
+<restlet scriptid="customscript_askns_rl_api">
+  <description>Ask NetSuite RESTlet API (5000 governance units, Scheme B Chrome Extension seam)</description>
+  <isinactive>F</isinactive>
+  <name>Ask NetSuite RESTlet API</name>
+  <notifyadmins>F</notifyadmins>
+  <notifyowner>T</notifyowner>
+  <scriptfile>[/SuiteScripts/AskNetSuite/entrypoints/rl_askns_api.js]</scriptfile>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_askns_rl_api">
+      <allroles>T</allroles>
+      <isdeployed>T</isdeployed>
+      <loglevel>AUDIT</loglevel>
+      <status>RELEASED</status>
+      <title>Ask NetSuite RESTlet API</title>
+    </scriptdeployment>
+  </scriptdeployments>
+</restlet>

@@ -672,8 +672,8 @@ function createMockNsEnv(options = {}) {
       getPreference: ({ name }) => name === 'LANGUAGE' ? (state.currentUser.language || 'zh_CN') : ''
     }),
     getCurrentScript: () => ({
-      id: 'customscript_askns_api',
-      deploymentId: 'customdeploy_askns_api',
+      id: 'customscript_askns_sl_api',
+      deploymentId: 'customdeploy_askns_sl_api',
       getRemainingUsage: () => state.governanceRemaining,
       getParameter: () => null
     }),
@@ -871,8 +871,8 @@ function createMockNsEnv(options = {}) {
   const N_url = {
     resolveScript: ({ scriptId, deploymentId, params }) => {
       const qs = params ? '?' + new URLSearchParams(params).toString() : '';
-      if (scriptId === 'customscript_askns_workbench') return `/workbench${qs}`;
-      if (scriptId === 'customscript_askns_api') return `/api${qs}`;
+      if (scriptId === 'customscript_askns_sl_workbench') return `/workbench${qs}`;
+      if (scriptId === 'customscript_askns_sl_api') return `/api${qs}`;
       return `/app/site/hosting/scriptlet.nl?script=${encodeURIComponent(scriptId)}&deploy=${encodeURIComponent(deploymentId || '1')}${qs ? '&' + qs.slice(1) : ''}`;
     },
     resolveRecord: ({ recordType, recordId }) => `/record-demo?rectype=${encodeURIComponent(recordType)}&recid=${encodeURIComponent(recordId || '')}`

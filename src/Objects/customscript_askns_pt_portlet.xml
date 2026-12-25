@@ -1,0 +1,19 @@
+<portlet scriptid="customscript_askns_pt_portlet">
+  <description>Ask NetSuite Dashboard Quick-Launch Portlet</description>
+  <isinactive>F</isinactive>
+  <name>Ask NetSuite Portlet</name>
+  <notifyadmins>F</notifyadmins>
+  <notifyowner>T</notifyowner>
+  <portlettype>HTML</portlettype>
+  <scriptfile>[/SuiteScripts/AskNetSuite/entrypoints/pt_askns_portlet.js]</scriptfile>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_askns_pt_portlet">
+      <allroles>T</allroles>
+      <dashboardapp>T</dashboardapp>
+      <isdeployed>T</isdeployed>
+      <loglevel>AUDIT</loglevel>
+      <status>RELEASED</status>
+      <title>Ask NetSuite</title>
+    </scriptdeployment>
+  </scriptdeployments>
+</portlet>

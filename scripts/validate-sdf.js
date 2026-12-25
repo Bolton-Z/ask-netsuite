@@ -119,6 +119,12 @@ function validateSdfProject(rootDir = ROOT) {
     if (xml.includes('<ispublic>T</ispublic>') || xml.includes('<isonline>T</isonline>')) {
       errors.push(`${rel}: public/no-login endpoint is forbidden`);
     }
+    if (xml.includes('<fieldtype>LONGTEXT</fieldtype>')) {
+      errors.push(`${rel}: invalid SDF fieldtype LONGTEXT (use CLOBTEXT)`);
+    }
+    if (xml.includes('<usepermissions>')) {
+      errors.push(`${rel}: invalid SDF tag <usepermissions> (use <accesstype>USEPERMISSIONLIST</accesstype>)`);
+    }
   }
 
   return { ok: errors.length === 0, errors, checkedScripts: walkFiles(ssRoot, ['.js']).length, checkedObjects: objFiles.length };

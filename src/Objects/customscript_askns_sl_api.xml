@@ -1,0 +1,17 @@
+<suitelet scriptid="customscript_askns_sl_api">
+  <description>Ask NetSuite internal JSON API Suitelet</description>
+  <isinactive>F</isinactive>
+  <name>Ask NetSuite API Suitelet</name>
+  <notifyadmins>F</notifyadmins>
+  <notifyowner>T</notifyowner>
+  <scriptfile>[/SuiteScripts/AskNetSuite/entrypoints/sl_askns_api.js]</scriptfile>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_askns_sl_api">
+      <allroles>T</allroles>
+      <isdeployed>T</isdeployed>
+      <loglevel>AUDIT</loglevel>
+      <status>RELEASED</status>
+      <title>Ask NetSuite API Suitelet</title>
+    </scriptdeployment>
+  </scriptdeployments>
+</suitelet>

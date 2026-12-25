@@ -11,7 +11,7 @@ define(['N/url', '../core/kb_service'], (url, kbService) => {
     workflows: { label: 'SuiteFlow 工作流列表', path: '/app/common/workflow/workflowlist.nl' },
     scripts: { label: 'SuiteScript 脚本列表', path: '/app/common/scripting/scriptlist.nl' },
     ai_unit_usage: { label: 'AI Units 用量看板', path: '/app/setup/aiunitusage.nl' },
-    workbench: { label: 'Ask NetSuite 工作台', scriptId: 'customscript_askns_workbench', deploymentId: 'customdeploy_askns_workbench' }
+    workbench: { label: 'Ask NetSuite 工作台', scriptId: 'customscript_askns_sl_workbench', deploymentId: 'customdeploy_askns_sl_workbench' }
   };
 
   function navigateNetSuite({ target, recordType, recordId, searchId }) {
