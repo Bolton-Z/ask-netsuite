@@ -68,12 +68,31 @@ function createMockNsEnv(options = {}) {
     return t;
   }
 
+  function unwrapSqlExpr(expr) {
+    let s = String(expr || '').trim();
+    for (let i = 0; i < 3; i++) {
+      const upperM = s.match(/^UPPER\s*\(([\s\S]+)\)$/i);
+      if (upperM) { s = upperM[1].trim(); continue; }
+      const dfM = s.match(/^BUILTIN\.DF\s*\(([\s\S]+)\)$/i);
+      if (dfM) { s = dfM[1].trim(); continue; }
+      break;
+    }
+    return s;
+  }
+
   function getField(row, fieldName) {
     if (!fieldName) return undefined;
-    const key = fieldName.replace(/^[a-z0-9_]+\./i, '').trim().toLowerCase();
+    const unwrapped = unwrapSqlExpr(fieldName);
+    const key = unwrapped.replace(/^[a-z0-9_]+\./i, '').trim().toLowerCase();
     for (const k of Object.keys(row)) {
       if (k.toLowerCase() === key) return row[k];
     }
+    // Real NetSuite SuiteQL column alias fallbacks
+    if (key === 'altname') return row.companyname ?? row.entityname ?? row.name;
+    if (key === 'foreigntotal') return row.total;
+    if (key === 'foreignamountunpaid') return row.amountremaining;
+    if (key === 'unbilledorders') return row.unbilledorders ?? 0;
+    if (key === 'currency') return row.currency ?? 'CNY';
     return undefined;
   }
 
@@ -81,24 +100,24 @@ function createMockNsEnv(options = {}) {
     const c = cond.trim();
     if (!c) return true;
     if (/^1\s*=\s*1$/.test(c)) return true;
-    const inMatch = c.match(/^([\w.]+)\s+IN\s*\(([^)]+)\)$/i);
+    const inMatch = c.match(/^([\w.()]+)\s+IN\s*\(([^)]+)\)$/i);
     if (inMatch) {
       const v = getField(row, inMatch[1]);
       const vals = inMatch[2].split(',').map((s) => parseLiteral(s));
       return vals.some((item) => String(item).toLowerCase() === String(v).toLowerCase());
     }
-    const isNull = c.match(/^([\w.]+)\s+IS\s+NULL$/i);
+    const isNull = c.match(/^([\w.()]+)\s+IS\s+NULL$/i);
     if (isNull) return getField(row, isNull[1]) == null;
-    const notNull = c.match(/^([\w.]+)\s+IS\s+NOT\s+NULL$/i);
+    const notNull = c.match(/^([\w.()]+)\s+IS\s+NOT\s+NULL$/i);
     if (notNull) return getField(row, notNull[1]) != null;
-    const likeMatch = c.match(/^([\w.]+)\s+(NOT\s+)?LIKE\s+'([^']*)'$/i);
+    const likeMatch = c.match(/^((?:UPPER\s*\(\s*)?[\w.]+(?:\s*\))?)\s+(NOT\s+)?LIKE\s+(?:UPPER\s*\(\s*)?'([^']*)'(?:\s*\))?$/i);
     if (likeMatch) {
       const val = String(getField(row, likeMatch[1]) || '').toLowerCase();
       const pat = likeMatch[3].toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
       const matched = new RegExp(`^${pat}$`).test(val);
       return likeMatch[2] ? !matched : matched;
     }
-    const cmpMatch = c.match(/^([\w.]+)\s*(=|!=|<>|>=|<=|>|<)\s*(.+)$/);
+    const cmpMatch = c.match(/^([\w.()]+)\s*(=|!=|<>|>=|<=|>|<)\s*(.+)$/);
     if (cmpMatch) {
       const left = getField(row, cmpMatch[1]);
       const op = cmpMatch[2];

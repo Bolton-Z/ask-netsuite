@@ -17,23 +17,56 @@ function setup() {
   return { env, cfg, gw };
 }
 
-test('NS_LLM mutual exclusion guard strips responseFormat when documents or tools are present', () => {
+test('NS_LLM mutual exclusion guard strips responseFormat and avoids sending documents alongside tools', () => {
   const { env, gw } = setup();
   let capturedOpts = null;
   env.setLlmHandler((opts) => {
     capturedOpts = opts;
     return { text: '{"ok":true}', model: opts.modelFamily, citations: [], toolCalls: [], usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } };
   });
-  const res = gw.generate({
+  // With documents + tools: tools win, documents and responseFormat are omitted on N/llm
+  const resWithTools = gw.generate({
     prompt: 'check',
     documents: [{ id: 'd1', data: 'policy text' }],
     tools: [{ name: 'run_suiteql', description: 'sql', parameters: [] }],
     responseFormat: { type: 'object', properties: {} }
   });
   assert.equal(capturedOpts.responseFormat, undefined);
-  assert.ok(capturedOpts.documents.length === 1);
+  assert.equal(capturedOpts.documents, undefined);
   assert.ok(capturedOpts.tools.length === 1);
-  assert.equal(res.text, '{"ok":true}');
+  assert.equal(resWithTools.text, '{"ok":true}');
+
+  // With documents only: documents kept, responseFormat stripped
+  gw.generate({
+    prompt: 'policy lookup',
+    documents: [{ id: 'd1', data: 'policy text' }],
+    responseFormat: { type: 'object', properties: {} }
+  });
+  assert.equal(capturedOpts.responseFormat, undefined);
+  assert.equal(capturedOpts.documents.length, 1);
+});
+
+test('NS_LLM preserves native chatHistory untouched and compacts toolResult outputs as JSON string', () => {
+  const { env, gw } = setup();
+  const sentinelMsg = { role: 'CHATBOT', text: '', _nativeToolCallId: 'tc_999' };
+  let captured = null;
+  env.setLlmHandler((opts) => {
+    captured = opts;
+    return { text: 'done', model: opts.modelFamily, citations: [], toolCalls: [] };
+  });
+  const res = gw.generate({
+    chatHistory: [sentinelMsg],
+    isNativeChatHistory: true,
+    tools: [{ name: 'get_customer_360', description: 'cust', parameters: [{ name: 'keyword', description: 'kw', type: 'STRING', required: true }] }],
+    toolResults: [{ name: 'get_customer_360', rawCall: { name: 'get_customer_360', parameters: { keyword: '星辰' } }, outputs: [{ ok: true, rows: [{ id: 501 }], csvPreview: 'drop_me' }] }]
+  });
+  assert.equal(res.text, 'done');
+  assert.strictEqual(captured.chatHistory[0], sentinelMsg);
+  assert.equal(captured.prompt, undefined);
+  assert.equal(typeof captured.toolResults[0].outputs[0].result, 'string');
+  const parsed = JSON.parse(captured.toolResults[0].outputs[0].result);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.csvPreview, undefined);
 });
 
 test('two-step Vision routes image through COHERE_COMMAND_VISION then injects text into Command A', () => {

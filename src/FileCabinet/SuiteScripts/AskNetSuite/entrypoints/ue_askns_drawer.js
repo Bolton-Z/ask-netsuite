@@ -85,36 +85,26 @@ define([
 
       const contextPayload = { recordType: recType, recordId: recId, tranId, entityName };
 
+      const oBadgeSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6.5" width="18" height="11" rx="5.5" stroke="#FFFFFF" stroke-width="2.5"/></svg>';
+      const ctxTitle = tranId || `${recType}${recId ? ' #' + recId : ''}`;
+
       const html =
         '<div id="askns-drawer-root">' +
         '<style>' +
-        '.askns-fab{position:fixed;right:22px;bottom:22px;z-index:9990;display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border:none;border-radius:999px;background:#161513;color:#FBF9F8;font-family:system-ui,-apple-system,sans-serif;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(22,21,19,0.24);cursor:pointer;transition:transform .15s ease,background .15s ease;}' +
-        '.askns-fab:hover{background:#C74634;transform:translateY(-1px);}' +
-        '.askns-fab-badge{display:inline-flex;width:20px;height:20px;border-radius:999px;background:#C74634;color:#fff;align-items:center;justify-content:center;font-size:11px;font-weight:700;}' +
-        '.askns-backdrop{display:none;position:fixed;inset:0;background:rgba(22,21,19,0.28);z-index:9991;}' +
+        '.askns-fab{position:fixed;right:18px;bottom:16px;z-index:9990;display:inline-flex;align-items:center;gap:10px;padding:5px 6px 5px 12px;border:1px solid rgba(255,255,255,0.16);border-radius:12px;background:#15232E;color:#F4F7F9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,0.34);cursor:pointer;transition:transform .16s ease,box-shadow .16s ease;}' +
+        '.askns-fab:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(0,0,0,0.42);}' +
+        '.askns-fab-badge{display:inline-flex;width:30px;height:30px;border-radius:8px;background:#C74634;color:#fff;align-items:center;justify-content:center;}' +
+        '.askns-backdrop{display:none;position:fixed;inset:0;background:rgba(8,18,26,0.38);z-index:9991;}' +
         '.askns-backdrop.open{display:block;}' +
-        '.askns-drawer{position:fixed;top:0;right:0;width:460px;max-width:96vw;height:100vh;background:#FBF9F8;z-index:9992;box-shadow:-12px 0 36px rgba(22,21,19,0.18);transform:translateX(100%);transition:transform .22s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;border-left:1px solid #DFD9D2;font-family:system-ui,-apple-system,sans-serif;}' +
+        '.askns-drawer{position:fixed;top:0;right:0;width:440px;max-width:96vw;height:100vh;background:#102430;z-index:9992;box-shadow:-16px 0 42px rgba(6,15,22,0.45);transform:translateX(100%);transition:transform .24s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,0.14);}' +
         '.askns-drawer.open{transform:translateX(0);}' +
-        '.askns-drawer-hd{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#FFFFFF;border-bottom:1px solid #E5DFDA;}' +
-        '.askns-drawer-title{font-size:13px;font-weight:700;color:#161513;display:flex;align-items:center;gap:8px;}' +
-        '.askns-drawer-ctx{font-size:11px;color:#1B663E;background:#EAF4EE;padding:2px 8px;border-radius:999px;}' +
-        '.askns-drawer-actions{display:flex;align-items:center;gap:6px;}' +
-        '.askns-drawer-btn{border:1px solid #DCD6D0;background:#FBF9F8;color:#161513;border-radius:7px;padding:4px 8px;font-size:12px;cursor:pointer;text-decoration:none;}' +
-        '.askns-drawer-btn:hover{background:#EFEAE4;}' +
-        '.askns-drawer-frame{flex:1;width:100%;border:none;background:#FBF9F8;}' +
+        '.askns-drawer-frame{flex:1;width:100%;height:100%;border:none;background:#102430;}' +
         '</style>' +
-        `<button type="button" class="askns-fab" id="askns-fab-btn" title="Ctrl/Cmd+Shift+K">` +
-        '<span class="askns-fab-badge">A</span><span>Ask NetSuite</span>' +
+        `<button type="button" class="askns-fab" id="askns-fab-btn" title="Ask NetSuite · ${escAttr(ctxTitle)} (Ctrl/Cmd+Shift+K)" data-full-url="${escAttr(fullUrl)}">` +
+        `<span>Ask NetSuite</span><span class="askns-fab-badge">${oBadgeSvg}</span>` +
         '</button>' +
         '<div class="askns-backdrop" id="askns-backdrop"></div>' +
-        '<aside class="askns-drawer" id="askns-drawer" aria-label="Ask NetSuite Assistant">' +
-        '<div class="askns-drawer-hd">' +
-        '<div class="askns-drawer-title"><span>Ask NetSuite</span>' +
-        `<span class="askns-drawer-ctx">${escAttr(tranId || `${recType}${recId ? ' #' + recId : ''}`)}</span></div>` +
-        '<div class="askns-drawer-actions">' +
-        `<a class="askns-drawer-btn" href="${escAttr(fullUrl)}" target="_blank" rel="noopener">↗ 工作台</a>` +
-        '<button type="button" class="askns-drawer-btn" id="askns-drawer-close">✕</button>' +
-        '</div></div>' +
+        `<aside class="askns-drawer" id="askns-drawer" aria-label="Ask NetSuite Assistant" data-context="${escAttr(ctxTitle)}">` +
         `<iframe id="askns-drawer-frame" class="askns-drawer-frame" data-src="${escAttr(drawerUrl)}" title="Ask NetSuite"></iframe>` +
         '</aside>' +
         '<script>(function(){' +
@@ -122,7 +112,6 @@ define([
         'var fab=document.getElementById("askns-fab-btn");' +
         'var drawer=document.getElementById("askns-drawer");' +
         'var backdrop=document.getElementById("askns-backdrop");' +
-        'var closeBtn=document.getElementById("askns-drawer-close");' +
         'var frame=document.getElementById("askns-drawer-frame");' +
         'function openDrawer(prompt){' +
         'if(!frame.getAttribute("src")){frame.setAttribute("src",frame.getAttribute("data-src"));}' +
@@ -131,8 +120,8 @@ define([
         '}' +
         'function closeDrawer(){drawer.classList.remove("open");backdrop.classList.remove("open");}' +
         'fab.addEventListener("click",function(){drawer.classList.contains("open")?closeDrawer():openDrawer();});' +
-        'backdrop.addEventListener("click",closeDrawer);closeBtn.addEventListener("click",closeDrawer);' +
-        'document.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="k"){e.preventDefault();drawer.classList.contains("open")?closeDrawer():openDrawer();}});' +
+        'backdrop.addEventListener("click",closeDrawer);' +
+        'document.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="k"){e.preventDefault();drawer.classList.contains("open")?closeDrawer():openDrawer();}if(e.key==="Escape"&&drawer.classList.contains("open")){closeDrawer();}});' +
         'window.addEventListener("message",function(e){if(e.origin!==window.location.origin)return;var d=e.data||{};if(d.type==="ASKNS_READY"&&frame.contentWindow){frame.contentWindow.postMessage({type:"ASKNS_SET_CONTEXT",context:ctx},window.location.origin);}if(d.type==="ASKNS_CLOSE_DRAWER"){closeDrawer();}});' +
         '})();</script></div>';
 

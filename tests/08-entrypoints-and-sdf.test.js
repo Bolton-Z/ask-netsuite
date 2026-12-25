@@ -124,6 +124,8 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.equal(portlet.title, 'Ask NetSuite');
   assert.ok(portlet.html.includes('Ask NetSuite'));
   assert.ok(portlet.html.includes('name="prompt"'));
+  assert.ok(portlet.html.includes('askns-fab-btn'), 'Portlet must inject floating launcher on Home Dashboard');
+  assert.ok(portlet.html.includes('askns-drawer-frame'), 'Portlet must inject slide-over drawer iframe');
 
   // 5. User Event Drawer
   const ue = loader.load('entrypoints/ue_askns_drawer');
@@ -149,6 +151,7 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.equal(added[0].id, 'custpage_askns_drawer');
   assert.ok(added[0].defaultValue.includes('askns-fab-btn'));
   assert.ok(added[0].defaultValue.includes('SO-2026-1001'));
+  assert.ok(!added[0].defaultValue.includes('askns-drawer-hd'), 'UE drawer should not render redundant double header');
 
   // Unconfigured role should NOT inject drawer
   const guest = env.state.users.find((u) => u.roleId === 'customrole_unconfigured');

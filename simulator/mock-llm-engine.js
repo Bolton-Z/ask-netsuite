@@ -37,8 +37,62 @@ function createMockLlmHandler() {
     if (toolResults.length > 0) {
       const tr = toolResults[0];
       const toolName = tr.name || (tr.call && tr.call.name) || '';
-      const out = (tr.outputs && tr.outputs[0]) || {};
+      const rawOut = (tr.outputs && tr.outputs[0]) || {};
+      let out = rawOut;
+      if (typeof rawOut.result === 'string') {
+        try { out = JSON.parse(rawOut.result); } catch (_) { out = { text: rawOut.result }; }
+      } else if (rawOut.result && typeof rawOut.result === 'object') {
+        out = rawOut.result;
+      }
       const cite = docs.length ? [{ documentIds: [String(docs[0].id)], text: isEn ? 'Referenced internal SOP from Knowledge Base' : '已引用企业知识库相关 SOP 规范' }] : [];
+
+      if (toolName === 'get_customer_360') {
+        if (!out.ok) {
+          return {
+            text: isEn ? `Customer 360 query failed: ${out.error}` : `客户 360 查询失败：${out.error}`,
+            model, toolCalls: [], citations: [],
+            usage: { promptTokens: 260, completionTokens: 45, totalTokens: 305 }
+          };
+        }
+        if (out.matched === false) {
+          const list = (out.rows || []).slice(0, 8).map((r) => `- **${r.companyname || r.entityid}**（ID: \`${r.id}\`，余额: ${Number(r.balance || 0).toLocaleString('en-US')}）`).join('\n');
+          return {
+            text: isEn
+              ? `No exact customer match for **${out.keyword}**. Here are sample customers in the account:\n\n${list}`
+              : `未精确匹配到客户「**${out.keyword}**」，以下为系统中部分客户供您核对（点击可继续查询）：\n\n${list || '- 暂无客户记录'}`,
+            model, toolCalls: [], citations: cite,
+            usage: { promptTokens: 340, completionTokens: 90, totalTokens: 430 }
+          };
+        }
+        const s = out.summary || {};
+        const util = s.creditUtilizationPct != null ? `${s.creditUtilizationPct}%` : '—';
+        return {
+          text: isEn
+            ? `**Customer 360: ${s.displayName}**\n\n- Credit Limit: **${Number(s.creditLimit || 0).toLocaleString('en-US')}** (Utilization: **${util}**)\n- Balance: **${Number(s.balance || 0).toLocaleString('en-US')}** | Overdue: **${Number(s.overdueBalance || 0).toLocaleString('en-US')}**\n- Recent Transactions: **${s.transactionCount || 0}** (${s.salesOrderCount || 0} SOs, ${s.invoiceCount || 0} Invoices, ${s.overdueInvoiceCount || 0} Overdue)\n\nSee full breakdown and chart in **AI Canvas**.`
+            : `已为您调取 **${s.displayName}** 的客户 360 全景信息：\n\n- 信用额度：**${Number(s.creditLimit || 0).toLocaleString('en-US')}**（额度使用率：**${util}**）\n- 当前应收余额：**${Number(s.balance || 0).toLocaleString('en-US')}** | 逾期余额：**${Number(s.overdueBalance || 0).toLocaleString('en-US')}**\n- 未开票订单：**${Number(s.unbilledOrders || 0).toLocaleString('en-US')}**\n- 近期关联单据：**${s.transactionCount || 0} 笔**（销售订单 **${s.salesOrderCount || 0}**、发票 **${s.invoiceCount || 0}**、未结发票 **${s.openInvoiceCount || 0}**、逾期发票 **${s.overdueInvoiceCount || 0}**）\n\n完整单据明细与可视化看板已在 **AI Canvas** 中打开。`,
+          model, toolCalls: [], citations: cite,
+          usage: { promptTokens: 430, completionTokens: 140, totalTokens: 570 }
+        };
+      }
+
+      if (toolName === 'search_records') {
+        const rows = Array.isArray(out.rows) ? out.rows : [];
+        if (out.ok === false) {
+          return {
+            text: isEn ? `Search failed: ${out.error}` : `记录搜索失败：${out.error}`,
+            model, toolCalls: [], citations: [],
+            usage: { promptTokens: 240, completionTokens: 40, totalTokens: 280 }
+          };
+        }
+        const preview = rows.slice(0, 6).map((r) => `- \`${r.tranid || r.entityid || r.itemid || r.id}\` · **${r.companyname || r.entityname || r.displayname || r.memo || ''}**`).join('\n');
+        return {
+          text: isEn
+            ? `Found **${rows.length}** matching \`${out.recordType}\` record(s):\n\n${preview || '- None'}`
+            : `共搜索到 **${rows.length} 条** \`${out.recordType}\` 记录：\n\n${preview || '- 暂无匹配记录'}\n\n如需查看某条记录详情或客户 360，请直接告诉我名称或单号。`,
+          model, toolCalls: [], citations: cite,
+          usage: { promptTokens: 320, completionTokens: 85, totalTokens: 405 }
+        };
+      }
 
       if (toolName === 'run_suiteql') {
         const rows = Array.isArray(out.rows) ? out.rows : [];
@@ -181,7 +235,7 @@ function createMockLlmHandler() {
     }
 
     // 1. Overdue AR Aging
-    if (/逾期|应收|账龄|overdue|aging|custinvc|催收/i.test(pLower) && !/saved\s*search|保存搜索/i.test(pLower)) {
+    if (/逾期|应收|账龄|overdue|aging|custinvc|催收/i.test(pLower) && !/saved\s*search|保存搜索|客户\s*360|customer\s*360|星辰科技|abc英语/i.test(pLower)) {
       return {
         text: '',
         model,
@@ -277,13 +331,37 @@ function createMockLlmHandler() {
     }
 
     // 9. Customer 360
-    if (/(客户\s*360|星辰科技|customer\s*360|信用额度)/i.test(pLower)) {
+    if (/(客户\s*360|星辰科技|abc英语|customer\s*360|信用额度)/i.test(pLower) && allowedTools.has('get_customer_360')) {
+      let kw = '';
+      if (/星辰科技/.test(prompt)) kw = '星辰科技';
+      else if (/abc英语教学中心\s*\([^)]+\)/i.test(prompt)) kw = prompt.match(/abc英语教学中心\s*\([^)]+\)/i)[0];
+      else if (/abc英语/i.test(prompt)) kw = 'ABC英语教学中心';
+      else {
+        const m = prompt.match(/查询\s*(.+?)\s*的?\s*客户\s*360/i);
+        if (m && m[1]) kw = m[1].trim();
+      }
       return {
         text: '',
         model,
-        toolCalls: [{ name: 'run_suiteql', parameters: { sql: 'SELECT entityid, companyname, terms, creditlimit, balance, overduebalance, category FROM customer ORDER BY overduebalance DESC', purpose: isEn ? 'Customer 360 Credit Exposure' : '客户 360 信用与逾期概览' } }],
+        toolCalls: [{ name: 'get_customer_360', parameters: { keyword: kw } }],
         citations: [],
         usage: { promptTokens: 250, completionTokens: 40, totalTokens: 290 }
+      };
+    }
+
+    // 9b. Search records (recent customers / orders / vendors / items)
+    if (/(查找记录|搜索客户|最近.*客户|客户列表|搜索订单|search\s+record|find\s+customer)/i.test(pLower) && allowedTools.has('search_records')) {
+      let recordType = 'customer';
+      if (/订单|sales\s*order|so/i.test(pLower)) recordType = 'salesorder';
+      else if (/发票|invoice/i.test(pLower)) recordType = 'invoice';
+      else if (/供应商|vendor/i.test(pLower)) recordType = 'vendor';
+      else if (/商品|物料|item/i.test(pLower)) recordType = 'item';
+      return {
+        text: '',
+        model,
+        toolCalls: [{ name: 'search_records', parameters: { recordType, keyword: '', limit: 10 } }],
+        citations: [],
+        usage: { promptTokens: 245, completionTokens: 40, totalTokens: 285 }
       };
     }
 

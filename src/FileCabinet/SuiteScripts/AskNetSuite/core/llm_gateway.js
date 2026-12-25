@@ -85,12 +85,51 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
     return (toolDefs || []).map((td) => llm.createTool({
       name: td.name,
       description: td.description || '',
-      parameters: (td.parameters || []).map((p) => llm.createToolParameter({
-        name: p.name,
-        description: p.description || '',
-        type: p.type || llm.ToolParameterType.STRING
-      }))
+      parameters: (td.parameters || []).map((p) => {
+        const paramType = (llm.ToolParameterType && llm.ToolParameterType[p.type])
+          || p.type
+          || (llm.ToolParameterType && llm.ToolParameterType.STRING)
+          || 'STRING';
+        const desc = p.required ? `${p.description || ''} (required)`.trim() : (p.description || '');
+        return llm.createToolParameter({
+          name: p.name,
+          description: desc,
+          type: paramType
+        });
+      })
     }));
+  }
+
+  function compactForToolResult(val) {
+    if (val === null || val === undefined) return { ok: false, error: 'Empty tool output' };
+    if (typeof val !== 'object') return { result: val };
+    const clean = {};
+    for (const key of Object.keys(val)) {
+      if (key === 'csvPreview') continue;
+      const v = val[key];
+      if (v === undefined) continue;
+      if (key === 'rows' && Array.isArray(v)) {
+        clean.rows = v.slice(0, 30);
+        if (v.length > 30) clean.rowsTruncatedFrom = v.length;
+      } else {
+        clean[key] = v;
+      }
+    }
+    return clean;
+  }
+
+  function formatToolOutputForNs(rawOut) {
+    const compacted = compactForToolResult(rawOut);
+    let serialized;
+    try {
+      serialized = JSON.stringify(compacted);
+    } catch (_) {
+      serialized = String(compacted);
+    }
+    if (serialized.length > 12000) {
+      serialized = serialized.slice(0, 11950) + '...(truncated)';
+    }
+    return [{ result: serialized }];
   }
 
   function callNsLlm(provider, options) {
@@ -109,26 +148,41 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
     }
     if (options.preamble) req.preamble = String(options.preamble);
     if (Array.isArray(options.chatHistory) && options.chatHistory.length) {
-      req.chatHistory = options.chatHistory.map((m) => llm.createChatMessage({ role: m.role, text: String(m.text || '') }));
+      if (options.isNativeChatHistory) {
+        // Preserve native llm.ChatMessage objects directly untouched so tool-call history survives follow-up rounds
+        req.chatHistory = options.chatHistory;
+      } else {
+        const mappedHistory = [];
+        for (const m of options.chatHistory) {
+          const text = String((m && m.text) || '');
+          if (!text) continue;
+          const role = (llm.ChatRole && llm.ChatRole[m.role]) || m.role;
+          mappedHistory.push(llm.createChatMessage({ role, text }));
+        }
+        if (mappedHistory.length) req.chatHistory = mappedHistory;
+      }
     }
     if (options.imageFile && modelFamily === llm.ModelFamily.COHERE_COMMAND_VISION) {
       req.image = options.imageFile;
       req.prompt = String(options.prompt || '请提取并描述图片中的关键业务信息、数字和表格内容。');
       // Vision cannot take documents or tools
     } else if (Array.isArray(options.toolResults) && options.toolResults.length) {
+      // Follow-up round: Oracle docs specify prompt is ignored when toolResults is provided; do not send documents
       req.toolResults = options.toolResults.map((tr) => llm.createToolResult({
         call: tr.rawCall || { name: tr.name, parameters: tr.parameters || {} },
-        outputs: Array.isArray(tr.outputs) ? tr.outputs : [{ result: tr.outputs }]
+        outputs: formatToolOutputForNs(Array.isArray(tr.outputs) ? tr.outputs[0] : tr.outputs)
       }));
       if (Array.isArray(options.tools) && options.tools.length) {
         req.tools = buildNsTools(options.tools);
       }
     } else {
       req.prompt = String(options.prompt || '');
-      if (Array.isArray(options.tools) && options.tools.length && modelFamily !== llm.ModelFamily.COHERE_COMMAND_VISION) {
+      const hasTools = Array.isArray(options.tools) && options.tools.length && modelFamily !== llm.ModelFamily.COHERE_COMMAND_VISION;
+      if (hasTools) {
         req.tools = buildNsTools(options.tools);
       }
-      if (Array.isArray(options.documents) && options.documents.length && isCohereCmd) {
+      // Never send documents alongside tools on N/llm (Cohere Command A can error or ignore tools in pure-RAG mode)
+      if (!hasTools && Array.isArray(options.documents) && options.documents.length && isCohereCmd) {
         req.documents = options.documents.map((d) => llm.createDocument({ id: String(d.id), data: String(d.data) }));
       }
     }
@@ -219,10 +273,14 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
       return result;
     } catch (err) {
       const errCode = String(err.name || err.code || '');
-      const isParallelOrQuota = errCode === 'MAXIMUM_PARALLEL_REQUESTS_LIMIT_EXCEEDED' || /quota|ai unit|limit/i.test(String(err.message || ''));
-      const isUnexpectedToolErr = primary.provider_type === 'NS_LLM' && options.tools && options.tools.length && errCode === 'UNEXPECTED_ERROR';
+      const errMsg = String(err.message || err);
+      const isParallelOrQuota = errCode === 'MAXIMUM_PARALLEL_REQUESTS_LIMIT_EXCEEDED' || /quota|ai unit|limit/i.test(errMsg);
+      const isUnexpectedToolErr = primary.provider_type === 'NS_LLM'
+        && options.tools
+        && options.tools.length > 0
+        && (errCode === 'UNEXPECTED_ERROR' || /tool|unexpected/i.test(errCode));
 
-      log.error('Primary LLM call failed', { provider: primary.name, errCode, message: err.message });
+      log.error('Primary LLM call failed', { provider: primary.name, errCode, message: errMsg });
 
       if (isUnexpectedToolErr) {
         return {
@@ -230,8 +288,9 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
           toolCalls: [],
           citations: [],
           usage: null,
-          fallbackNeeded: 'STRUCTURED_TOOLS',
-          error: err.message,
+          fallbackNeeded: 'REDUCE_TOOLS',
+          errorCode: errCode,
+          error: errMsg,
           provider: primary.name,
           providerType: primary.provider_type,
           model: primary.model_id
@@ -245,7 +304,7 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
             ? callNsLlm(fallback, workingOptions)
             : extAdapters.callExternalProvider(fallback, workingOptions, { isSimulator: configService.isLocalSimulator() });
           fbRes.fallbackUsed = true;
-          fbRes.fallbackReason = `${errCode}: ${err.message}`;
+          fbRes.fallbackReason = `${errCode}: ${errMsg}`;
           fbRes.visionNote = visionNote;
           return fbRes;
         } catch (fbErr) {

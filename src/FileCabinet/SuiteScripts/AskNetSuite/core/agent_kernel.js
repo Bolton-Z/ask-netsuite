@@ -54,18 +54,63 @@ define([
     return { note: '', imageFile: null, imageData: null };
   }
 
-  function buildPreamble({ currentUser, rolePolicy, lang, skill, userPref, context, kbDocs }) {
+  function selectToolsForTurn(allAllowedTools, userText, skill) {
+    const byName = new Map();
+    for (const t of allAllowedTools) byName.set(t.name, t);
+    const chosen = [];
+    const seen = new Set();
+    const add = (name) => {
+      if (byName.has(name) && !seen.has(name)) {
+        seen.add(name);
+        chosen.push(byName.get(name));
+      }
+    };
+
+    const text = String(userText || '');
+    const skillTools = skill && Array.isArray(skill.recommended_tools) ? skill.recommended_tools : [];
+    for (const st of skillTools) add(st);
+
+    if (/saved\s*search|保存搜索|schema|表结构|字段列表|custom\s*field/i.test(text)) {
+      add('list_saved_searches');
+      add('run_saved_search');
+      add('discover_schema');
+    }
+    if (/新建|创建|修改|更新|编辑|转换|开票|发货|出库|草稿|保存搜索|saved\s*search|create|update|edit|transform|convert|fulfill|draft/i.test(text)) {
+      add('propose_create_record');
+      add('propose_transform_record');
+      add('propose_update_record');
+      add('propose_create_saved_search');
+    }
+    if (/sdf|xml|脚本|工作流|自定义字段|表单|日志|错误|诊断|script|workflow|custom\s*field|form|diagnos|log/i.test(text)) {
+      add('propose_suitescript');
+      add('generate_sdf_change_pack');
+      add('diagnose_script_logs');
+    }
+
+    const coreRead = ['get_customer_360', 'search_records', 'run_suiteql', 'get_record_detail', 'search_knowledge_base', 'navigate_netsuite'];
+    for (const name of coreRead) add(name);
+
+    return chosen.slice(0, 8);
+  }
+
+  function buildPreamble({ currentUser, rolePolicy, lang, skill, userPref, context, kbDocs, userText, usingTools }) {
+    const isSim = configService.isLocalSimulator();
     const lines = [
       lang === 'en_US'
         ? `You are Ask NetSuite, an Ask Oracle-inspired enterprise ERP AI assistant embedded inside NetSuite Classic UI.`
         : `你是 Ask NetSuite，嵌入在 NetSuite Classic UI 中的企业级 ERP AI 助手（对标 Ask Oracle）。`,
       `Current User: ${currentUser.name || currentUser.id} | Role: ${rolePolicy.role_name || rolePolicy.role_id} | Write: ${rolePolicy.can_write_records} | SaveSearch: ${rolePolicy.can_save_search} | AdminStudio: ${rolePolicy.can_admin_studio}`,
       lang === 'en_US'
-        ? 'Reply in English unless asked otherwise. Always verify facts via tools. For any write/save action, NEVER claim it executed before the user approves the Pending Action card.'
-        : '请优先使用简体中文回答。涉及数据请调用工具查询并给出精确数字；任何新建/修改单据、保存 Saved Search、写脚本的操作都必须走审批卡待用户确认。'
+        ? 'You HAVE live access to this NetSuite account via your tools (`get_customer_360`, `search_records`, `run_suiteql`, `get_record_detail`, `search_knowledge_base`). For ANY question about customers, vendors, items, orders, invoices, balances, credit limits, inventory, or KPIs, you MUST call the appropriate tool FIRST. NEVER guess or claim you cannot query data without calling a tool first. Prefer `get_customer_360` for customer 360 / credit / orders / invoices inquiries; prefer `search_records` to find records by name/number; use `run_suiteql` for aggregate analytics. For any write/save action, NEVER claim it executed before the user approves the Pending Action card.'
+        : '请优先使用简体中文回答。你可以通过工具直接查询当前 NetSuite 账号的实时数据（`get_customer_360`、`search_records`、`run_suiteql`、`get_record_detail`、`search_knowledge_base`）。凡是涉及客户、供应商、商品、订单、发票、余额、信用额度、库存或业务指标的问题，**必须先调用工具查询**，严禁在不调用工具的情况下回答“无法查询”。查客户 360/信用/订单/发票优先使用 `get_customer_360`；按名称或单号找记录优先用 `search_records`；汇总分析用 `run_suiteql`。任何新建/修改单据、保存 Saved Search、写脚本的操作都必须走审批卡待用户确认。'
     ];
+    if (!isSim) {
+      lines.push(
+        'SuiteQL tips: customer(id, entityid, companyname, altname, creditlimit, balance, overduebalance, unbilledorders); transaction(id, tranid, type, entity, trandate, duedate, BUILTIN.DF(status) AS status, foreigntotal, foreignamountunpaid, memo); type in (\'SalesOrd\',\'CustInvc\',\'PurchOrd\',\'VendBill\',\'ItemShip\',\'Journal\'). Do NOT use entityname or days_overdue.'
+      );
+    }
     if (context && context.recordType) {
-      lines.push(`Current Page Context: recordType=${context.recordType}, recordId=${context.recordId || ''}, searchId=${context.searchId || ''}`);
+      lines.push(`Current Page Context: recordType=${context.recordType}, recordId=${context.recordId || ''}, tranId=${context.tranId || ''}, entityName=${context.entityName || ''}, searchId=${context.searchId || ''}`);
     }
     if (skill) {
       lines.push(`Active Skill [${skill.name}]: ${skill.instructions}`);
@@ -74,9 +119,36 @@ define([
       lines.push(`User Custom Instructions:\n${userPref.custom_instructions}`);
     }
     if (kbDocs && kbDocs.length) {
-      lines.push(`Relevant Knowledge Base docs are attached; cite them when applicable.`);
+      if (usingTools) {
+        const wantsPolicy = /sop|政策|流程|规范|帮助|指南|checklist|制度|知识库|手册/i.test(String(userText || ''));
+        const titles = kbDocs.map((d) => d.title).join(', ');
+        lines.push(`Available Knowledge Base Docs (call search_knowledge_base for full details): ${titles}`);
+        if (wantsPolicy) {
+          const excerpts = kbDocs.map((d) => `[${d.title}]: ${String(d.data || '').slice(0, 500)}`).join('\n');
+          lines.push(`Relevant KB Excerpts:\n${excerpts}`);
+        }
+      } else {
+        lines.push(`Relevant Knowledge Base docs are attached; cite them when applicable.`);
+      }
     }
     return lines.join('\n\n');
+  }
+
+  function buildToolFallbackSummary(toolTrace, lastRows, lastMeta, lastCustomer360) {
+    const lines = ['已完成 ERP 工具查询（大模型二次总结阶段出现异常，以下为原始查询摘要）：'];
+    if (lastCustomer360 && lastCustomer360.summary) {
+      const s = lastCustomer360.summary;
+      lines.push(`- 客户：**${s.displayName}**`);
+      lines.push(`- 信用额度：${s.creditLimit} | 当前余额：${s.balance} | 逾期余额：${s.overdueBalance} | 未开票订单：${s.unbilledOrders}`);
+      lines.push(`- 关联单据：共 ${s.transactionCount} 条（销售订单 ${s.salesOrderCount}、发票 ${s.invoiceCount}、未结发票 ${s.openInvoiceCount}、逾期发票 ${s.overdueInvoiceCount}）`);
+    } else if (lastRows && lastRows.length) {
+      lines.push(`- ${lastMeta && lastMeta.title ? lastMeta.title : '查询结果'}：共返回 **${lastRows.length}** 条记录，请在右侧 **AI Canvas** 查看完整明细。`);
+    } else {
+      for (const t of toolTrace) {
+        lines.push(`- \`${t.name}\`: ${t.ok ? `成功 (${t.rowCount ?? 0} 条)` : `失败 (${t.error || 'error'})`}`);
+      }
+    }
+    return lines.join('\n');
   }
 
   function handleChatTurn({ currentUser, rolePolicy, payload, context }) {
@@ -122,10 +194,21 @@ define([
 
     const skill = payload.skillCode ? skillManager.getSkillByCode(payload.skillCode) : null;
     const kbDocs = kbService.retrieveRelevantDocs(`${userText} ${skill ? skill.name : ''}`, currentUser, { maxDocs: 3 });
-    const tools = toolRegistry.getToolsForPolicy(rolePolicy);
+    const allAllowedTools = toolRegistry.getToolsForPolicy(rolePolicy);
+    let tools = selectToolsForTurn(allAllowedTools, userText, skill);
     const chatHistory = sessionStore.getRecentHistory(session.id, currentUser, { maxTurns: 10, maxChars: 5000 }).slice(0, -1);
 
-    const preamble = buildPreamble({ currentUser, rolePolicy, lang, skill, userPref, context: context || session.context, kbDocs });
+    const preamble = buildPreamble({
+      currentUser,
+      rolePolicy,
+      lang,
+      skill,
+      userPref,
+      context: context || session.context,
+      kbDocs,
+      userText,
+      usingTools: tools.length > 0
+    });
     const provider = llmGateway.resolveProvider(payload.providerId);
     const maxRounds = provider.provider_type === 'NS_LLM'
       ? Math.min(3, settings.max_tool_rounds || 3)
@@ -133,13 +216,16 @@ define([
     const govFloor = settings.gov_floor || 200;
 
     const toolTrace = [];
+    const llmFallbackErrors = [];
     let pendingAction = null;
     let sdfPack = null;
     let canvasArtifact = null;
     let lastSqlRows = null;
     let lastSqlMeta = null;
+    let lastCustomer360 = null;
     let citations = [];
     let circuitBroken = false;
+    let fallbackReason = '';
     let totalPromptTokens = 0;
     let totalCompletionTokens = 0;
     let llmRes = null;
@@ -152,7 +238,8 @@ define([
       prompt: effectivePrompt,
       chatHistory,
       tools,
-      documents: kbDocs.map((d) => ({ id: d.id, data: d.data })),
+      // Do NOT send documents alongside tools on N/llm to avoid Cohere RAG-only mode or UNEXPECTED_ERROR
+      documents: tools.length === 0 ? kbDocs.map((d) => ({ id: d.id, data: d.data })) : undefined,
       effort: payload.effort || userPref.default_effort || 'AUTO',
       imageFile: att.imageFile,
       imageData: att.imageData,
@@ -165,9 +252,24 @@ define([
     } else {
       try {
         llmRes = llmGateway.generate(callOptions);
-        if (llmRes.fallbackNeeded === 'STRUCTURED_TOOLS') {
-          // Fallback when N/llm throws UNEXPECTED_ERROR on large tool prompt
-          llmRes = llmGateway.generate(Object.assign({}, callOptions, { tools: undefined }));
+        if (llmRes.fallbackNeeded === 'REDUCE_TOOLS' || llmRes.fallbackNeeded === 'STRUCTURED_TOOLS') {
+          llmFallbackErrors.push({ stage: 'round1_full_tools', code: llmRes.errorCode || 'TOOL_ERROR', message: llmRes.error || '' });
+          const minimalTools = allAllowedTools.filter((t) => ['get_customer_360', 'search_records', 'run_suiteql'].includes(t.name));
+          tools = minimalTools;
+          llmRes = llmGateway.generate(Object.assign({}, callOptions, {
+            tools: minimalTools,
+            chatHistory: [],
+            documents: undefined
+          }));
+          if (llmRes.fallbackNeeded === 'REDUCE_TOOLS' || llmRes.fallbackNeeded === 'STRUCTURED_TOOLS') {
+            llmFallbackErrors.push({ stage: 'round1_minimal_tools', code: llmRes.errorCode || 'TOOL_ERROR', message: llmRes.error || '' });
+            fallbackReason = `${llmRes.errorCode || 'TOOL_ERROR'}: ${llmRes.error || 'Fell back to non-tool mode'}`;
+            tools = [];
+            llmRes = llmGateway.generate(Object.assign({}, callOptions, {
+              tools: undefined,
+              documents: kbDocs.map((d) => ({ id: d.id, data: d.data }))
+            }));
+          }
         }
       } catch (e) {
         log.error('Initial LLM turn failed', e.message);
@@ -175,6 +277,7 @@ define([
       }
     }
 
+    if (llmRes.fallbackReason && !fallbackReason) fallbackReason = llmRes.fallbackReason;
     if (llmRes.usage) {
       totalPromptTokens += llmRes.usage.promptTokens || 0;
       totalCompletionTokens += llmRes.usage.completionTokens || 0;
@@ -204,6 +307,9 @@ define([
         });
         if (result.pendingAction) pendingAction = result.pendingAction;
         if (result.sdfPack) sdfPack = result.sdfPack;
+        if (tc.name === 'get_customer_360' && result.ok && result.matched) {
+          lastCustomer360 = result;
+        }
         if (result.ok && Array.isArray(result.rows) && result.rows.length > 0) {
           lastSqlRows = result.rows;
           lastSqlMeta = { sql: result.sql || '', title: result.purpose || result.title || (skill ? skill.name : '查询分析画布') };
@@ -217,15 +323,38 @@ define([
         break;
       }
 
-      llmRes = llmGateway.generate({
-        providerId: payload.providerId,
-        preamble,
-        chatHistory: historyForLoop,
-        tools,
-        toolResults,
-        effort: payload.effort || userPref.default_effort || 'AUTO',
-        maxTokens: 1800
-      });
+      try {
+        const followUp = llmGateway.generate({
+          providerId: payload.providerId,
+          preamble,
+          chatHistory: historyForLoop,
+          isNativeChatHistory: provider.provider_type === 'NS_LLM' && Array.isArray(llmRes.chatHistory) && llmRes.chatHistory.length > 0,
+          tools,
+          toolResults,
+          effort: payload.effort || userPref.default_effort || 'AUTO',
+          maxTokens: 1800
+        });
+        if (followUp.fallbackNeeded) {
+          llmFallbackErrors.push({ stage: `round${round + 1}_followup`, code: followUp.errorCode || 'TOOL_ERROR', message: followUp.error || '' });
+          fallbackReason = fallbackReason || `${followUp.errorCode || 'TOOL_ERROR'}: ${followUp.error || ''}`;
+          llmRes = Object.assign({}, followUp, {
+            text: buildToolFallbackSummary(toolTrace, lastSqlRows, lastSqlMeta, lastCustomer360),
+            toolCalls: []
+          });
+          break;
+        }
+        llmRes = followUp;
+      } catch (followErr) {
+        log.error('Follow-up LLM turn failed after tool execution', followErr.message);
+        llmFallbackErrors.push({ stage: `round${round + 1}_followup`, code: followErr.name || 'ERROR', message: followErr.message });
+        fallbackReason = fallbackReason || followErr.message;
+        llmRes = Object.assign({}, llmRes, {
+          text: buildToolFallbackSummary(toolTrace, lastSqlRows, lastSqlMeta, lastCustomer360),
+          toolCalls: []
+        });
+        break;
+      }
+
       if (llmRes.usage) {
         totalPromptTokens += llmRes.usage.promptTokens || 0;
         totalCompletionTokens += llmRes.usage.completionTokens || 0;
@@ -243,7 +372,7 @@ define([
     const structured = extractStructuredJson(finalText);
     if (structured && structured.canvas) {
       canvasArtifact = canvasBuilder.normalizeCanvas(structured.canvas, { version: previousCanvasVersion + 1, sourceSql: lastSqlMeta ? lastSqlMeta.sql : '' });
-    } else if (lastSqlRows && lastSqlRows.length > 0 && ((skill && skill.output_mode === 'CANVAS') || lastSqlRows.length >= 2 || /图|canvas|chart|分析|汇总|逾期|预警|排行/i.test(userText))) {
+    } else if (lastSqlRows && lastSqlRows.length > 0 && ((skill && skill.output_mode === 'CANVAS') || lastCustomer360 || lastSqlRows.length >= 2 || /图|canvas|chart|分析|汇总|逾期|预警|排行|360/i.test(userText))) {
       canvasArtifact = canvasBuilder.buildAutoCanvasFromQuery({
         title: lastSqlMeta.title,
         summary: `基于实时 ERP 查询共返回 ${lastSqlRows.length} 条记录`,
@@ -259,14 +388,26 @@ define([
 
     const quota = llmGateway.getQuotaStatus();
     const govUsed = Math.max(0, startGov - runtime.getCurrentScript().getRemainingUsage());
+    const compactTrace = toolTrace.map((t) => ({
+      round: t.round,
+      name: t.name,
+      parameters: t.parameters,
+      ok: t.ok,
+      rowCount: t.rowCount,
+      error: t.error
+    }));
     const explanation = {
       api: llmRes.providerType === 'NS_LLM' ? 'N/llm' : `N/https (${llmRes.providerType})`,
       provider: llmRes.provider,
       model: llmRes.model,
-      fallbackUsed: Boolean(llmRes.fallbackUsed),
+      fallbackUsed: Boolean(llmRes.fallbackUsed || fallbackReason),
+      fallbackReason: fallbackReason || undefined,
       circuitBroken,
       visionUsed: Boolean(llmRes.visionNote),
       toolRounds: round,
+      toolsOffered: tools.map((t) => t.name),
+      toolTrace: compactTrace,
+      errors: llmFallbackErrors.length ? llmFallbackErrors : undefined,
       sqlQueries: toolTrace.filter((t) => t.sql).map((t) => t.sql),
       kbDocsUsed: kbDocs.map((d) => ({ id: d.id, title: d.title, fileId: d.fileId })),
       promptTokens: totalPromptTokens,

@@ -147,3 +147,13 @@ test('E2E 6: /record-demo renders real UE drawer script with SO-2026-1001 contex
   const pt = await (await fetch(`${baseUrl}/portlet-demo`)).text();
   assert.ok(pt.includes('Ask NetSuite'));
 });
+
+test('E2E 7: Customer 360 prompt mentioning 逾期 routes to get_customer_360 and shows toolTrace', async () => {
+  await switchUser(101);
+  const res = await callApi('chat_send', { message: '查询星辰科技的客户 360 信息（订单、发票、信用额度和逾期情况）' });
+  assert.equal(res.ok, true);
+  assert.equal(res.data.explanation.toolTrace[0].name, 'get_customer_360');
+  assert.equal(res.data.explanation.toolTrace[0].ok, true);
+  assert.ok(res.data.assistantMessage.content.includes('星辰科技'));
+  assert.ok(res.data.canvas);
+});

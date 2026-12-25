@@ -67,3 +67,37 @@ test('tool_analytics discoverSchema adapts dynamically when OneWorld SUBSIDIARIE
   assert.equal(schema.tables.subsidiary, undefined);
   assert.equal(schema.tables.transaction.includes('subsidiary'), false);
 });
+
+test('getCustomer360 handles bilingual keywords, no-match sample fallback, searchRecords, and runSuiteQl errors', () => {
+  const { env, analytics } = setup();
+  // Bilingual keyword matching seeded customer 星辰科技有限公司
+  const hit = analytics.getCustomer360({ keyword: '星辰科技 (Xingchen Tech)' });
+  assert.equal(hit.ok, true);
+  assert.equal(hit.matched, true);
+  assert.ok(hit.summary.displayName.includes('星辰科技'));
+  assert.ok(hit.rows.length >= 1);
+
+  // Unknown customer returns sample customers gracefully
+  const miss = analytics.getCustomer360({ keyword: '不存在的测试客户XYZ' });
+  assert.equal(miss.ok, true);
+  assert.equal(miss.matched, false);
+  assert.ok(miss.rows.length >= 1);
+
+  // searchRecords works for customers and sales orders
+  const sr = analytics.searchRecords({ recordType: 'customer', keyword: '星辰', limit: 5 });
+  assert.equal(sr.ok, true);
+  assert.ok(sr.rowCount >= 1);
+
+  // runSuiteQl catches query errors cleanly with real NetSuite hint
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/query'].runSuiteQL = () => {
+    const err = new Error('Unknown identifier: entityname');
+    err.name = 'SSS_SEARCH_ERROR_OCCURRED';
+    throw err;
+  };
+  const bad = analytics.runSuiteQl({ sql: 'SELECT entityname FROM transaction' });
+  env.modules['N/query'].runSuiteQL = origRun;
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, 'SSS_SEARCH_ERROR_OCCURRED');
+  assert.ok(bad.hint && bad.hint.includes('get_customer_360'));
+});

@@ -4,6 +4,8 @@
  */
 define(['./tool_analytics', './tool_records', './tool_admin', './tool_navigation'], (analytics, records, admin, nav) => {
   const TOOL_DEFS = [
+    { name: 'get_customer_360', description: "Retrieve a NetSuite customer's full 360 profile: credit limit, balance, overdue balance, unbilled orders, and recent sales orders/invoices/payments. Prefer this for any customer 360 or customer credit/order/invoice inquiry.", category: 'READ', parameters: [{ name: 'keyword', description: 'Customer name, Chinese or English company name, or entity ID', type: 'STRING' }, { name: 'customerId', description: 'Optional internal customer ID', type: 'STRING' }] },
+    { name: 'search_records', description: 'Search NetSuite records (customer, vendor, item, transaction, salesorder, invoice, purchaseorder, vendorbill, employee) by name, number, or keyword.', category: 'READ', parameters: [{ name: 'recordType', description: 'Record type: customer, vendor, item, transaction, salesorder, invoice, purchaseorder, vendorbill, or employee', type: 'STRING', required: true }, { name: 'keyword', description: 'Optional search keyword or document number', type: 'STRING' }, { name: 'limit', description: 'Max rows to return (default 20)', type: 'INTEGER' }] },
     { name: 'discover_schema', description: 'Discover NetSuite tables, enabled features, and custom fields for SuiteQL queries.', category: 'READ', parameters: [{ name: 'topic', description: 'Domain topic such as finance, sales, warehouse', type: 'STRING' }] },
     { name: 'run_suiteql', description: 'Execute a read-only SELECT SuiteQL query against NetSuite ERP data.', category: 'READ', parameters: [{ name: 'sql', description: 'Read-only SELECT SuiteQL query', type: 'STRING', required: true }, { name: 'purpose', description: 'Short explanation of what this query retrieves', type: 'STRING' }] },
     { name: 'list_saved_searches', description: 'List available Saved Searches by keyword or type.', category: 'READ', parameters: [{ name: 'keyword', description: 'Optional keyword', type: 'STRING' }, { name: 'type', description: 'Optional record type', type: 'STRING' }] },
@@ -43,22 +45,32 @@ define(['./tool_analytics', './tool_records', './tool_admin', './tool_navigation
     const allowed = getToolsForPolicy(ctx.rolePolicy).some((t) => t.name === name);
     if (!allowed) return { ok: false, code: 'FORBIDDEN', error: `Current role is not authorized to invoke tool: ${name}` };
 
-    switch (name) {
-      case 'discover_schema': return analytics.discoverSchema(args);
-      case 'run_suiteql': return analytics.runSuiteQl(args);
-      case 'list_saved_searches': return { ok: true, searches: analytics.listSavedSearches(args) };
-      case 'run_saved_search': return analytics.runSavedSearch(args);
-      case 'get_record_detail': return records.getRecordDetail(args);
-      case 'search_knowledge_base': return nav.searchKnowledgeBase(args, ctx.currentUser);
-      case 'navigate_netsuite': return nav.navigateNetSuite(args);
-      case 'propose_create_record': return records.proposeCreateRecord(Object.assign({}, args, { fields: parseMaybeJson(args.fields, {}), sublists: parseMaybeJson(args.sublists, {}) }), ctx);
-      case 'propose_transform_record': return records.proposeTransformRecord(Object.assign({}, args, { fields: parseMaybeJson(args.fields, {}) }), ctx);
-      case 'propose_update_record': return records.proposeUpdateRecord(Object.assign({}, args, { fields: parseMaybeJson(args.fields, {}), sublists: parseMaybeJson(args.sublists, {}) }), ctx);
-      case 'propose_create_saved_search': return records.proposeCreateSavedSearch(Object.assign({}, args, { columns: parseMaybeJson(args.columns, []), filters: parseMaybeJson(args.filters, []) }), ctx);
-      case 'propose_suitescript': return admin.proposeSuiteScript(args, ctx);
-      case 'generate_sdf_change_pack': return admin.generateSdfChangePack({ kind: args.kind, spec: parseMaybeJson(args.spec, {}) }, ctx);
-      case 'diagnose_script_logs': return admin.diagnoseScriptLogs(args, ctx);
-      default: return { ok: false, error: `Unhandled tool: ${name}` };
+    try {
+      switch (name) {
+        case 'get_customer_360': return analytics.getCustomer360(args);
+        case 'search_records': return analytics.searchRecords(args);
+        case 'discover_schema': return analytics.discoverSchema(args);
+        case 'run_suiteql': return analytics.runSuiteQl(args);
+        case 'list_saved_searches': return { ok: true, searches: analytics.listSavedSearches(args) };
+        case 'run_saved_search': return analytics.runSavedSearch(args);
+        case 'get_record_detail': return records.getRecordDetail(args);
+        case 'search_knowledge_base': return nav.searchKnowledgeBase(args, ctx.currentUser);
+        case 'navigate_netsuite': return nav.navigateNetSuite(args);
+        case 'propose_create_record': return records.proposeCreateRecord(Object.assign({}, args, { fields: parseMaybeJson(args.fields, {}), sublists: parseMaybeJson(args.sublists, {}) }), ctx);
+        case 'propose_transform_record': return records.proposeTransformRecord(Object.assign({}, args, { fields: parseMaybeJson(args.fields, {}) }), ctx);
+        case 'propose_update_record': return records.proposeUpdateRecord(Object.assign({}, args, { fields: parseMaybeJson(args.fields, {}), sublists: parseMaybeJson(args.sublists, {}) }), ctx);
+        case 'propose_create_saved_search': return records.proposeCreateSavedSearch(Object.assign({}, args, { columns: parseMaybeJson(args.columns, []), filters: parseMaybeJson(args.filters, []) }), ctx);
+        case 'propose_suitescript': return admin.proposeSuiteScript(args, ctx);
+        case 'generate_sdf_change_pack': return admin.generateSdfChangePack({ kind: args.kind, spec: parseMaybeJson(args.spec, {}) }, ctx);
+        case 'diagnose_script_logs': return admin.diagnoseScriptLogs(args, ctx);
+        default: return { ok: false, error: `Unhandled tool: ${name}` };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && err.name) || 'TOOL_ERROR',
+        error: (err && err.message) || String(err)
+      };
     }
   }
 

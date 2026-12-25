@@ -599,35 +599,109 @@
     </div>`;
   }
 
+  const ICONS = {
+    ring: '<svg width="18" height="14" viewBox="0 0 24 18" fill="none" aria-hidden="true"><rect x="2" y="2" width="20" height="14" rx="7" stroke="#E04E39" stroke-width="2.6"/></svg>',
+    history: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    newChat: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><path d="M12 8v8M8 12h8"/></svg>',
+    menu: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="7" r="1"/><line x1="9" y1="7" x2="20" y2="7"/><circle cx="5" cy="12" r="1"/><line x1="9" y1="12" x2="20" y2="12"/><circle cx="5" cy="17" r="1"/><line x1="9" y1="17" x2="20" y2="17"/></svg>',
+    expand: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+    collapse: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h10M11 8l4 4-4 4M19 5v14"/></svg>',
+    docSearch: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6"/><polyline points="14 2 14 8 20 8"/><circle cx="17.5" cy="17.5" r="2.5"/><path d="M20 20l1.5 1.5"/></svg>',
+    pulse: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+    trend: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>',
+    help: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/></svg>',
+    bulb: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>',
+    chevron: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>',
+    plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+    gear: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+    arrowUp: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>'
+  };
+
+  function getGreetingName(user) {
+    const raw = String((user && user.name) || '').trim();
+    if (!raw) return isZh() ? '您' : 'there';
+    const noParen = raw.replace(/\s*[\(（].*[\)）]\s*$/, '').trim();
+    if (/[\u4e00-\u9fa5]/.test(noParen)) return noParen;
+    return noParen.split(/\s+/)[0] || raw;
+  }
+
   function renderExplanation(exp) {
     if (!exp) return '';
     const sqls = Array.isArray(exp.sqlQueries) ? exp.sqlQueries : [];
     const kbs = Array.isArray(exp.kbDocsUsed) ? exp.kbDocsUsed : [];
+    const trace = Array.isArray(exp.toolTrace) ? exp.toolTrace : [];
+    const offered = Array.isArray(exp.toolsOffered) ? exp.toolsOffered : [];
+    const errs = Array.isArray(exp.errors) ? exp.errors : [];
     return `<details class="ns-trace">
-      <summary>▾ ${t('查看依据 / Show Explanation', 'Show Explanation')} · ${esc(exp.api || 'N/llm')} · ${esc(exp.model || '')} · ${exp.govUsed || 0} gov</summary>
+      <summary>${t('查看依据 / Show Explanation', 'Show Explanation')} · ${esc(exp.api || 'N/llm')} · ${esc(exp.model || '')} · ${exp.govUsed || 0} gov</summary>
       <div class="ns-trace-body">
         <div class="ns-trace-grid">
           <span><strong>Provider:</strong> ${esc(exp.provider || '—')}</span>
           <span><strong>Model:</strong> ${esc(exp.model || '—')}</span>
           <span><strong>Tool Rounds:</strong> ${exp.toolRounds || 0}</span>
+          ${offered.length ? `<span><strong>Tools Offered:</strong> ${offered.length}</span>` : ''}
           <span><strong>Tokens:</strong> ${exp.promptTokens || 0} / ${exp.completionTokens || 0}</span>
           <span><strong>Gov Left:</strong> ${exp.govRemaining ?? '—'}</span>
           ${exp.fallbackUsed ? `<span class="ns-status-badge">Fallback</span>` : ''}
           ${exp.circuitBroken ? `<span class="ns-status-badge err">Circuit Break</span>` : ''}
           ${exp.visionUsed ? `<span class="ns-status-badge ok">2-Step Vision</span>` : ''}
         </div>
+        ${exp.fallbackReason ? `<div class="ns-trace-err"><strong>Fallback Reason:</strong> ${esc(exp.fallbackReason)}</div>` : ''}
+        ${errs.length ? `<div class="ns-trace-err"><strong>LLM Errors:</strong> ${errs.map((e) => esc(`${e.stage}: [${e.code}] ${e.message}`)).join(' | ')}</div>` : ''}
+        ${trace.length ? `<div class="ns-trace-tools"><strong>${t('工具调用明细', 'Tool Trace')}:</strong><ul>${trace.map((tr) => `<li>${tr.ok ? '✓' : '✕'} <code>${esc(tr.name)}</code> (${esc(JSON.stringify(tr.parameters || {})).slice(0, 140)})${tr.rowCount !== undefined ? ` → ${tr.rowCount} rows` : ''}${tr.error ? ` · <span style="color:#E06C75;">${esc(tr.error)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
         ${kbs.length ? `<div><strong>${t('检索知识库', 'KB Docs')}:</strong> ${kbs.map((d) => esc(d.title)).join('、')}</div>` : ''}
         ${sqls.map((q) => `<div><strong>SuiteQL:</strong><pre>${esc(q)}</pre></div>`).join('')}
       </div>
     </details>`;
   }
 
+  function renderDrawerWelcome() {
+    const firstName = getGreetingName(state.user);
+    const hasCtx = Boolean(state.context && state.context.recordType && state.context.recordId);
+    const findPrompt = hasCtx
+      ? t(`请查询当前 ${state.context.recordType} #${state.context.recordId}（${state.context.tranId || ''}）的详细信息和关联记录`, `Inspect details and related records for ${state.context.recordType} #${state.context.recordId}`)
+      : t('请帮我查找最近的客户和销售订单列表，并说明我可以如何按名称查询详细信息', 'List recent customers and sales orders and explain how to look up details by name');
+
+    const rows = [
+      { icon: ICONS.docSearch, label: t('查找记录和详细信息', 'Find records and details'), prompt: findPrompt },
+      { icon: ICONS.pulse, label: t('跟踪状态和后续步骤', 'Track status and next steps'), prompt: t('请查询当前待发货销售订单和未结发票状态，并给出下一步跟进建议', 'Check pending fulfillment sales orders and open invoices, and suggest next steps') },
+      { icon: ICONS.trend, label: t('查看业务绩效', 'Review business performance'), prompt: t('请分析当前未结应收账款与客户余额排行，并生成 AI Canvas 图表', 'Analyze overdue AR and top customer balances in an AI Canvas') },
+      { icon: ICONS.help, label: t('获取 NetSuite 帮助', 'Get NetSuite help'), prompt: t('请介绍一下 Ask NetSuite 支持哪些功能，并检索企业知识库中的 SOP 规范', 'Summarize Ask NetSuite capabilities and search internal SOPs in the knowledge base') }
+    ];
+    const discoverPrompt = t('查询当前客户的应收余额与发票排行并生成 AI Canvas', 'Create a canvas tracking customer balances and open invoices');
+
+    return `<div class="ns-oracle-welcome">
+      <h1 class="ns-oracle-hello">${isZh() ? `${esc(firstName)} 您好！` : `Hello, ${esc(firstName)}!`}</h1>
+      <p class="ns-oracle-sub">${t('欢迎使用 NetSuite AI 驱动的助手 Ask NetSuite chat。', 'Welcome to Ask NetSuite chat, your AI-powered NetSuite assistant.')}</p>
+      <div class="ns-oracle-rows">
+        ${rows.map((r) => `<button type="button" class="ns-oracle-row" data-action="quick-opt" data-text="${esc(r.prompt)}">
+          <span class="ns-oracle-row-ico">${r.icon}</span>
+          <span class="ns-oracle-row-lbl">${esc(r.label)}</span>
+          <span class="ns-oracle-row-chev">${ICONS.chevron}</span>
+        </button>`).join('')}
+      </div>
+      <div class="ns-discover-wrap">
+        <div class="ns-discover-eyebrow">Discover Ask NetSuite</div>
+        <button type="button" class="ns-discover-card" data-action="quick-opt" data-text="${esc(discoverPrompt)}">
+          <div class="ns-discover-ico">${ICONS.bulb}</div>
+          <div class="ns-discover-copy">
+            <div class="ns-discover-title">${t('用 AI Canvas 构建深度分析', 'Build richer analyses with canvases')}</div>
+            <div class="ns-discover-desc">${t('将图表、KPI 指标与可导出明细表汇聚在同一画布中。', 'Bring together charts, KPIs, and visual insights in a canvas.')}</div>
+            <div class="ns-discover-ex">${t('试着问：“查询当前客户的应收余额与发票排行并生成 AI Canvas”', 'Try “Create a canvas tracking customer balances and open invoices” to get started.')}</div>
+          </div>
+        </button>
+      </div>
+    </div>`;
+  }
+
   function renderMessagesArea() {
     if (!state.messages.length) {
+      if (BOOT.mode === 'drawer') return renderDrawerWelcome();
+      const firstName = getGreetingName(state.user);
       const cards = state.skills.slice(0, 6);
       return `<div class="ns-welcome">
         <div class="ns-welcome-badge">✦ Ask Oracle 体验 · 经典版 NetSuite 专属 AI</div>
-        <h1>${t('今天想让 Ask NetSuite 帮你完成什么？', 'What can Ask NetSuite help you with today?')}</h1>
+        <h1>${isZh() ? `${esc(firstName)} 您好！今天想让 Ask NetSuite 帮你完成什么？` : `Hello, ${esc(firstName)}! What can Ask NetSuite help you with today?`}</h1>
         <p>${t('支持自然语言 SuiteQL 分析与 AI Canvas 可视化、知识库 RAG 引用、两阶段安全单据创建/转换、Saved Search 预演以及 SDF 变更包生成。', 'Ask in natural language for SuiteQL analytics, AI Canvas charts, KB citations, protected record writes/transforms, Saved Searches, and SDF change packs.')}</p>
         <div class="ns-starter-grid">
           ${cards.map((sk) => `<div class="ns-starter-card" data-action="use-skill" data-code="${esc(sk.skill_code)}" data-hint="${esc(sk.prompt_hint || sk.name)}">
@@ -999,10 +1073,22 @@
     const shellClass = 'ns-shell' + (state.canvasOpen && getActiveCanvas() ? ' canvas-open' : '');
     const modalHtml = state.modal === 'prefs' ? renderPrefsModal() : (state.modal === 'admin' ? renderAdminModal() : '');
 
-    root.innerHTML = `<div class="${shellClass}">
-      ${renderSidebar()}
-      <main class="ns-main">
-        <header class="ns-topbar">
+    const isDrawer = BOOT.mode === 'drawer';
+    const topbarHtml = isDrawer
+      ? `<header class="ns-topbar">
+          <div class="ns-topbar-left">
+            <button type="button" class="ns-oracle-icon-btn" data-action="toggle-sidebar" title="${t('历史对话与技能', 'History & Skills')}">${ICONS.history}</button>
+            <button type="button" class="ns-oracle-icon-btn" data-action="new-chat" title="${t('新聊天', 'New Chat')}">${ICONS.newChat}</button>
+            <span class="ns-topbar-title">${esc(state.activeSession ? state.activeSession.title : t('新聊天', 'New Chat'))}</span>
+          </div>
+          <div class="ns-topbar-right">
+            ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost" style="flex:0;" data-action="toggle-canvas">📊</button>` : ''}
+            <button type="button" class="ns-oracle-icon-btn" data-action="toggle-sidebar" title="${t('技能列表', 'Skills')}">${ICONS.menu}</button>
+            <button type="button" class="ns-oracle-icon-btn" data-action="expand-workbench" title="${t('展开完整工作台', 'Expand to Workbench')}">${ICONS.expand}</button>
+            <button type="button" class="ns-oracle-icon-btn" data-action="close-drawer" title="${t('收起抽屉', 'Close Drawer')}">${ICONS.collapse}</button>
+          </div>
+        </header>${ctxLabel ? `<div class="ns-drawer-ctx-strip"><span class="ns-ctx-badge">📍 ${esc(ctxLabel)}</span></div>` : ''}`
+      : `<header class="ns-topbar">
           <div class="ns-topbar-left">
             <button type="button" class="ns-menu-toggle" data-action="toggle-sidebar">☰</button>
             <span class="ns-topbar-title">${esc(state.activeSession ? state.activeSession.title : 'Ask NetSuite')}</span>
@@ -1013,11 +1099,40 @@
             <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="toggle-lang">${isZh() ? 'EN' : '中文'}</button>
             ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost" style="flex:0;" data-action="toggle-canvas">📊 Canvas</button>` : ''}
           </div>
-        </header>
-        <div class="ns-messages" id="ns-messages-scroll">
-          <div class="ns-stream-inner">${renderMessagesArea()}</div>
-        </div>
-        <div class="ns-composer-wrap">
+        </header>`;
+
+    const composerHtml = isDrawer
+      ? `<div class="ns-composer-wrap">
+          <div class="ns-composer">
+            ${(activeSkill || state.attachment) ? `<div class="ns-composer-chips">
+              ${activeSkill ? `<span class="ns-chip-active">✦ ${esc(activeSkill.name)} <button type="button" class="ns-icon-btn" data-action="clear-skill">×</button></span>` : ''}
+              ${state.attachment ? `<span class="ns-chip-active">📎 ${esc(state.attachment.name)} <button type="button" class="ns-icon-btn" data-action="clear-att">×</button></span>` : ''}
+            </div>` : ''}
+            <div class="ns-oracle-input-row">
+              <span class="ns-oracle-input-ring">${ICONS.ring}</span>
+              <textarea id="ns-input" placeholder="${t('咨询问题', 'Ask a question')}">${esc(state.draftText)}</textarea>
+            </div>
+            <div class="ns-composer-bar">
+              <div class="ns-composer-left">
+                <input type="file" id="ns-file-input" style="display:none;" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.xml,.js,.pdf" />
+                <button type="button" class="ns-oracle-icon-btn" data-action="pick-file" title="${t('上传图片/文本/PDF', 'Attach file or image')}">${ICONS.plus}</button>
+                <button type="button" class="ns-oracle-icon-btn" data-action="open-prefs" title="${t('偏好设置', 'Preferences')}">${ICONS.gear}</button>
+                ${state.user.isAdmin ? `<button type="button" class="ns-oracle-icon-btn" data-action="open-admin" title="${t('管理配置', 'Admin Console')}">🛠</button>` : ''}
+              </div>
+              <div class="ns-composer-right">
+                <select id="ns-provider-sel" class="ns-select-sm" title="${t('切换大模型', 'Switch LLM Provider')}">
+                  ${state.providers.map((p) => `<option value="${esc(p.id)}"${String(state.selectedProviderId) === String(p.id) ? ' selected' : ''}>${esc(p.provider_type === 'NS_LLM' ? 'N/llm' : p.name)}</option>`).join('')}
+                </select>
+                <select id="ns-effort-sel" class="ns-select-sm" title="Effort">
+                  ${[['AUTO', t('自动', 'Auto')], ['LOW', 'Low'], ['MEDIUM', 'Med'], ['HIGH', 'High']].map(([val, lbl]) => `<option value="${val}"${state.selectedEffort === val ? ' selected' : ''}>${lbl}</option>`).join('')}
+                </select>
+                <button type="button" class="ns-oracle-send" data-action="send" title="${t('发送', 'Send')}"${state.sending ? ' disabled' : ''}>${ICONS.arrowUp}</button>
+              </div>
+            </div>
+          </div>
+          <div class="ns-oracle-disclaimer">${t('Ask NetSuite 使用可能会出错的 AI，以便在使用之前检查响应。写操作均需人工确认。', 'Ask NetSuite uses AI that may make mistakes. Review responses before use. Writes require approval.')}</div>
+        </div>`
+      : `<div class="ns-composer-wrap">
           <div class="ns-composer">
             ${(activeSkill || state.attachment) ? `<div class="ns-composer-chips">
               ${activeSkill ? `<span class="ns-chip-active">✦ ${esc(activeSkill.name)} <button type="button" class="ns-icon-btn" data-action="clear-skill">×</button></span>` : ''}
@@ -1040,7 +1155,16 @@
               </div>
             </div>
           </div>
+        </div>`;
+
+    root.innerHTML = `<div class="${shellClass}">
+      ${renderSidebar()}
+      <main class="ns-main">
+        ${topbarHtml}
+        <div class="ns-messages" id="ns-messages-scroll">
+          <div class="ns-stream-inner">${renderMessagesArea()}</div>
         </div>
+        ${composerHtml}
       </main>
       ${renderCanvasPane()}
     </div>${modalHtml}`;
@@ -1058,6 +1182,15 @@
     }
     if (act === 'close-modal') { state.modal = null; render(); return; }
     if (act === 'toggle-sidebar') { state.sidebarOpen = !state.sidebarOpen; render(); return; }
+    if (act === 'close-drawer') {
+      try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'ASKNS_CLOSE_DRAWER' }, window.location.origin); } catch (_) {}
+      return;
+    }
+    if (act === 'expand-workbench') {
+      const targetUrl = BOOT.workbenchUrl || '/workbench';
+      try { window.open(targetUrl, '_blank', 'noopener'); } catch (_) {}
+      return;
+    }
     if (act === 'new-chat') {
       state.activeSessionId = null; state.activeSession = null; state.messages = [];
       state.canvasOpen = false; state.activeCanvasMsgId = null; state.sidebarOpen = false;

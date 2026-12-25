@@ -103,3 +103,35 @@ test('PDF attachment degrades gracefully when DOCUMENTCAPTURE feature is disable
   assert.equal(res.ok, true);
   assert.ok(capturedPrompt.includes('N/documentCapture'));
 });
+
+test('get_customer_360 turn populates toolTrace and AI Canvas and REDUCE_TOOLS recovers from UNEXPECTED_ERROR', () => {
+  const { env, router } = setup();
+  let callNum = 0;
+  env.setLlmHandler((opts) => {
+    callNum++;
+    if (callNum === 1) {
+      const err = new Error('Simulated tool-count error');
+      err.name = 'UNEXPECTED_ERROR';
+      throw err;
+    }
+    if (callNum === 2) {
+      // Minimal retry should have <= 3 tools and no documents
+      assert.ok((opts.tools || []).length <= 3);
+      assert.equal(opts.documents, undefined);
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'get_customer_360', parameters: { keyword: '星辰科技' } }],
+        chatHistory: [{ role: 'USER', text: 'query' }, { role: 'CHATBOT', text: '' }]
+      };
+    }
+    return { text: '星辰科技客户 360 已完成。', model: opts.modelFamily, toolCalls: [], citations: [] };
+  });
+  const res = router.handleRequest({ action: 'chat_send', payload: { message: '查询星辰科技的客户 360 信息' } });
+  assert.equal(res.ok, true);
+  assert.equal(res.data.explanation.toolRounds, 1);
+  assert.equal(res.data.explanation.toolTrace[0].name, 'get_customer_360');
+  assert.equal(res.data.explanation.toolTrace[0].ok, true);
+  assert.ok(Array.isArray(res.data.explanation.errors) && res.data.explanation.errors.length === 1);
+  assert.ok(res.data.canvas);
+});

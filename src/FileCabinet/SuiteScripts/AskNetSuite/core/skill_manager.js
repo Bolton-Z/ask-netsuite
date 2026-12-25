@@ -11,9 +11,9 @@ define(['N/record', 'N/search', 'N/log', './config_service'], (record, search, l
     { skill_code: 'fin_period_close', name: '月结关账检查', name_en: 'Period Close Readiness', category: 'FINANCE', description: '核查待审批日记账、未关闭会计期间和未开票订单风险。', prompt_hint: '执行本月月结关账检查，列出待审批凭证与未关闭期间', instructions: 'Check accountingperiod where closed=false, pending Journal Entries, and Sales Orders pending billing. Compare with month-end close checklist in KB.', output_mode: 'CANVAS', recommended_tools: ['run_suiteql', 'search_knowledge_base'] },
     { skill_code: 'fin_ap_priority', name: '应付账款付款优先级', name_en: 'AP Payment Prioritization', category: 'FINANCE', description: '评估逾期供应商账单并给出付款排序建议。', prompt_hint: '分析当前待付供应商账单并给出付款优先级排序', instructions: 'Query transaction where type=VendBill and status=Open. Rank by days_overdue DESC and amountremaining DESC.', output_mode: 'CANVAS', recommended_tools: ['run_suiteql'] },
     // SALES (3)
-    { skill_code: 'sales_cust_360', name: '客户 360 全景洞察', name_en: 'Customer 360 Overview', category: 'SALES', description: '查看客户余额、信用额度、历史订单与逾期风险。', prompt_hint: '查询星辰科技的客户 360 信息（订单、发票、信用额度和逾期情况）', instructions: 'Query customer and related transaction records to summarize exposure, credit utilization, and open orders.', output_mode: 'CANVAS', recommended_tools: ['run_suiteql', 'get_record_detail'] },
+    { skill_code: 'sales_cust_360', name: '客户 360 全景洞察', name_en: 'Customer 360 Overview', category: 'SALES', description: '查看客户余额、信用额度、历史订单与逾期风险。', prompt_hint: '查询客户 360 信息（订单、发票、信用额度和逾期情况），如果未指定客户请先列出前 10 位客户', instructions: 'Call get_customer_360 with the customer name/keyword (or empty keyword to list top customers if none given) to summarize credit limit, balance, overdue exposure, and recent orders/invoices.', output_mode: 'CANVAS', recommended_tools: ['get_customer_360', 'search_records', 'run_suiteql'] },
     { skill_code: 'sales_so_to_inv', name: '销售订单转开票草稿', name_en: 'SO to Invoice Draft', category: 'SALES', description: '从已审核销售订单快速发起转换 Invoice 的审批草稿。', prompt_hint: '把 SO-2026-1001（ID 1001）转换为发票草稿供我确认', instructions: 'Inspect the salesorder using get_record_detail and call propose_transform_record (salesorder->invoice). Never bypass user confirmation.', output_mode: 'CHAT', recommended_tools: ['get_record_detail', 'propose_transform_record'] },
-    { skill_code: 'sales_create_so', name: '对话创建销售订单', name_en: 'Create Sales Order Draft', category: 'SALES', description: '根据自然语言需求生成 Sales Order 草稿预览卡。', prompt_hint: '帮星辰科技新建一张销售订单，包含 10 台工业物联网网关 Pro', instructions: 'Use propose_create_record with recordType=salesorder after verifying customer and item IDs.', output_mode: 'CHAT', recommended_tools: ['run_suiteql', 'propose_create_record'] },
+    { skill_code: 'sales_create_so', name: '对话创建销售订单', name_en: 'Create Sales Order Draft', category: 'SALES', description: '根据自然语言需求生成 Sales Order 草稿预览卡。', prompt_hint: '帮我新建一张销售订单（请先核对客户与商品 ID）', instructions: 'Use propose_create_record with recordType=salesorder after verifying customer and item IDs via search_records or run_suiteql.', output_mode: 'CHAT', recommended_tools: ['search_records', 'run_suiteql', 'propose_create_record'] },
     // WAREHOUSE (3)
     { skill_code: 'wh_inv_exceptions', name: '库存预警与负库存排查', name_en: 'Inventory Exceptions Review', category: 'WAREHOUSE', description: '识别负库存与低于安全库存 SKU，并输出补货/调拨建议。', prompt_hint: '排查当前所有负库存和低库存预警商品并生成看板', instructions: 'Query inventorybalance for status IN (LOW, NEGATIVE) and retrieve warehouse SOP from KB.', output_mode: 'CANVAS', recommended_tools: ['run_suiteql', 'search_knowledge_base'] },
     { skill_code: 'wh_so_fulfill', name: '销售订单发货出库草稿', name_en: 'SO to Fulfillment Draft', category: 'WAREHOUSE', description: '通过 Transform 机制将 SO 转为 Item Fulfillment 审批卡。', prompt_hint: '为销售订单 SO-2026-1001（ID 1001）生成发货单 Item Fulfillment 草稿', instructions: 'Use propose_transform_record (salesorder->itemfulfillment). Never call record.create directly on itemfulfillment.', output_mode: 'CHAT', recommended_tools: ['get_record_detail', 'propose_transform_record'] },
@@ -56,7 +56,19 @@ define(['N/record', 'N/search', 'N/log', './config_service'], (record, search, l
     const existing = listAllRaw();
     let count = 0;
     for (const sk of SYSTEM_SKILLS) {
-      if (existing.some((e) => e.skill_code === sk.skill_code)) continue;
+      const found = existing.find((e) => e.skill_code === sk.skill_code);
+      const toolsJson = JSON.stringify(sk.recommended_tools || []);
+      if (found) {
+        if (found.is_system && (JSON.stringify(found.recommended_tools || []) !== toolsJson || found.instructions !== sk.instructions || found.prompt_hint !== (sk.prompt_hint || ''))) {
+          const upd = record.load({ type: SKILL_REC, id: found.id });
+          upd.setValue({ fieldId: 'custrecord_askns_sk_inst', value: sk.instructions });
+          upd.setValue({ fieldId: 'custrecord_askns_sk_tools', value: toolsJson });
+          upd.setValue({ fieldId: 'custrecord_askns_sk_hint', value: sk.prompt_hint || '' });
+          upd.save();
+          count++;
+        }
+        continue;
+      }
       const rec = record.create({ type: SKILL_REC });
       rec.setValue({ fieldId: 'name', value: sk.name });
       rec.setValue({ fieldId: 'custrecord_askns_sk_code', value: sk.skill_code });
@@ -64,7 +76,7 @@ define(['N/record', 'N/search', 'N/log', './config_service'], (record, search, l
       rec.setValue({ fieldId: 'custrecord_askns_sk_cat', value: sk.category });
       rec.setValue({ fieldId: 'custrecord_askns_sk_desc', value: sk.description });
       rec.setValue({ fieldId: 'custrecord_askns_sk_inst', value: sk.instructions });
-      rec.setValue({ fieldId: 'custrecord_askns_sk_tools', value: JSON.stringify(sk.recommended_tools || []) });
+      rec.setValue({ fieldId: 'custrecord_askns_sk_tools', value: toolsJson });
       rec.setValue({ fieldId: 'custrecord_askns_sk_out', value: sk.output_mode || 'CHAT' });
       rec.setValue({ fieldId: 'custrecord_askns_sk_sys', value: true });
       rec.setValue({ fieldId: 'custrecord_askns_sk_owner', value: 'SYSTEM' });
@@ -89,7 +101,18 @@ define(['N/record', 'N/search', 'N/log', './config_service'], (record, search, l
 
   function getSkillByCode(code) {
     if (!code) return null;
-    return listAllRaw().find((s) => s.skill_code === code || s.id === String(code)) || null;
+    const found = listAllRaw().find((s) => s.skill_code === code || s.id === String(code)) || null;
+    if (!found) return null;
+    if (found.is_system) {
+      const sys = SYSTEM_SKILLS.find((s) => s.skill_code === found.skill_code);
+      if (sys) {
+        return Object.assign({}, found, {
+          recommended_tools: sys.recommended_tools || found.recommended_tools,
+          instructions: sys.instructions || found.instructions
+        });
+      }
+    }
+    return found;
   }
 
   function saveSkill(payload, currentUser) {
