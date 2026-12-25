@@ -1,15 +1,12 @@
 <deploy>
-  <configuration>
-    <path>~/AccountConfiguration/*</path>
-  </configuration>
   <files>
-    <path>~/FileCabinet/SuiteScripts/AskNetSuite/*</path>
-    <path>~/FileCabinet/SuiteScripts/AskNetSuite/**/*</path>
+    <path>~/FileCabinet/SuiteScripts/AskNetSuite/entrypoints/*</path>
+    <path>~/FileCabinet/SuiteScripts/AskNetSuite/core/*</path>
+    <path>~/FileCabinet/SuiteScripts/AskNetSuite/tools/*</path>
+    <path>~/FileCabinet/SuiteScripts/AskNetSuite/web/*</path>
+    <path>~/FileCabinet/SuiteScripts/AskNetSuite/kb/*</path>
   </files>
   <objects>
     <path>~/Objects/*</path>
   </objects>
-  <translationimports>
-    <path>~/Translations/*</path>
-  </translationimports>
 </deploy>
