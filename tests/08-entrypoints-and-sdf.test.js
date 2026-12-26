@@ -126,6 +126,21 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.ok(portlet.html.includes('name="prompt"'));
   assert.ok(portlet.html.includes('askns-fab-btn'), 'Portlet must inject floating launcher on Home Dashboard');
   assert.ok(portlet.html.includes('askns-drawer-frame'), 'Portlet must inject slide-over drawer iframe');
+  assert.ok(portlet.html.includes('askns-host-script'), 'Portlet must inject native host dock script');
+  assert.ok(portlet.html.includes('onclick=\\"if(window.__ASKNS_TOGGLE_DRAWER__)'), 'FAB must use inline onclick handler');
+  const scriptMatch = portlet.html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Portlet must include inline script');
+  assert.equal(scriptMatch[1].includes('`'), false, 'Portlet inline script must contain zero template-literal backticks');
+
+  // Verify hidden GET inputs preserve query params on portlet form submit
+  const origResolve = env.modules['N/url'].resolveScript;
+  env.modules['N/url'].resolveScript = () => '/app/site/hosting/scriptlet.nl?script=123&deploy=1';
+  const portletWithQuery = {};
+  pt.render({ portlet: portletWithQuery });
+  env.modules['N/url'].resolveScript = origResolve;
+  assert.ok(portletWithQuery.html.includes('action="/app/site/hosting/scriptlet.nl"'));
+  assert.ok(portletWithQuery.html.includes('<input type="hidden" name="script" value="123" />'));
+  assert.ok(portletWithQuery.html.includes('<input type="hidden" name="deploy" value="1" />'));
 
   // 5. User Event Drawer
   const ue = loader.load('entrypoints/ue_askns_drawer');
@@ -152,6 +167,28 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.ok(added[0].defaultValue.includes('askns-fab-btn'));
   assert.ok(added[0].defaultValue.includes('SO-2026-1001'));
   assert.ok(!added[0].defaultValue.includes('askns-drawer-hd'), 'UE drawer should not render redundant double header');
+
+  // Customer record extracts companyname instead of empty entity text
+  const addedCust = [];
+  ue.beforeLoad({
+    type: 'view',
+    UserEventType: { VIEW: 'view', EDIT: 'edit', CREATE: 'create' },
+    newRecord: {
+      type: 'customer',
+      id: 1037,
+      getValue: ({ fieldId }) => (fieldId === 'companyname' ? 'ABC英语教学中心' : ''),
+      getText: () => ''
+    },
+    form: {
+      addField: (opts) => {
+        const f = { ...opts, defaultValue: '' };
+        addedCust.push(f);
+        return f;
+      }
+    }
+  });
+  assert.equal(addedCust.length, 1);
+  assert.ok(addedCust[0].defaultValue.includes('ABC英语教学中心'));
 
   // Unconfigured role should NOT inject drawer
   const guest = env.state.users.find((u) => u.roleId === 'customrole_unconfigured');

@@ -89,9 +89,13 @@ function createMockNsEnv(options = {}) {
     }
     // Real NetSuite SuiteQL column alias fallbacks
     if (key === 'altname') return row.companyname ?? row.entityname ?? row.name;
+    if (key === 'companyname') return row.companyname ?? row.entityname;
     if (key === 'foreigntotal') return row.total;
     if (key === 'foreignamountunpaid') return row.amountremaining;
-    if (key === 'unbilledorders') return row.unbilledorders ?? 0;
+    if (key === 'balancesearch') return row.balance ?? 0;
+    if (key === 'overduebalancesearch') return row.overduebalance ?? 0;
+    if (key === 'unbilledorders' || key === 'unbilledorderssearch') return row.unbilledorders ?? 0;
+    if (key === 'oncredithold') return row.oncredithold ?? 'F';
     if (key === 'currency') return row.currency ?? 'CNY';
     return undefined;
   }
@@ -779,7 +783,16 @@ function createMockNsEnv(options = {}) {
   };
 
   const N_search = {
-    Type: { TRANSACTION: 'transaction', CUSTOMER: 'customer', VENDOR: 'vendor', ITEM: 'item' },
+    Type: {
+      TRANSACTION: 'transaction',
+      SALES_ORDER: 'salesorder',
+      PURCHASE_ORDER: 'purchaseorder',
+      INVOICE: 'invoice',
+      CUSTOMER: 'customer',
+      VENDOR: 'vendor',
+      ITEM: 'item'
+    },
+    createColumn: (o) => (typeof o === 'string' ? { name: o } : { ...o }),
     create: (opts) => makeSearchObject(opts),
     load: ({ id }) => {
       consumeGov(5, 'search.load');

@@ -147,13 +147,16 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     // 5-row dry-run preview before creating approval card
     let dryRunRows = [];
     try {
-      const dry = search.create({ type: sType, filters, columns });
+      const colNames = columns.map((c) => (typeof c === 'string' ? c : c.name));
+      const searchCols = colNames.map((n, idx) => (typeof columns[idx] === 'string'
+        ? (search.createColumn ? search.createColumn({ name: n }) : n)
+        : columns[idx]));
+      const dry = search.create({ type: sType, filters, columns: searchCols });
       const range = dry.run().getRange({ start: 0, end: 5 });
       dryRunRows = range.map((r) => {
         const obj = { id: r.id };
-        for (const c of columns) {
-          const name = typeof c === 'string' ? c : c.name;
-          obj[name] = r.getValue(name);
+        for (let i = 0; i < colNames.length; i++) {
+          obj[colNames[i]] = r.getValue(searchCols[i]);
         }
         return obj;
       });

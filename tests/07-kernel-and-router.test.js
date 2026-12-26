@@ -135,3 +135,63 @@ test('get_customer_360 turn populates toolTrace and AI Canvas and REDUCE_TOOLS r
   assert.ok(Array.isArray(res.data.explanation.errors) && res.data.explanation.errors.length === 1);
   assert.ok(res.data.canvas);
 });
+
+test('Round 2 toolResults failure retries once with clean plain-text synthesis and avoids raw fallback message', () => {
+  const { env, router } = setup();
+  let callNum = 0;
+  env.setLlmHandler((opts) => {
+    callNum++;
+    if (callNum === 1) {
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'get_customer_360', parameters: { keyword: '星辰科技' } }],
+        chatHistory: [{ role: 'USER', text: 'query' }, { role: 'CHATBOT', text: '' }]
+      };
+    }
+    if (callNum === 2) {
+      assert.ok(Array.isArray(opts.toolResults) && opts.toolResults.length > 0);
+      const err = new Error('Simulated follow-up toolResults failure');
+      err.name = 'UNEXPECTED_ERROR';
+      throw err;
+    }
+    // Third call should be clean plain-text synthesis (no tools, no toolResults, empty chatHistory)
+    assert.equal(opts.tools, undefined);
+    assert.equal(opts.toolResults, undefined);
+    assert.equal((opts.chatHistory || []).length, 0);
+    assert.ok(String(opts.prompt || '').includes('星辰科技'));
+    return {
+      text: '根据工具结果，星辰科技有限公司的客户 360 已整理完毕。',
+      model: opts.modelFamily,
+      toolCalls: [],
+      citations: []
+    };
+  });
+  const res = router.handleRequest({ action: 'chat_send', payload: { message: '查询星辰科技客户信息' } });
+  assert.equal(res.ok, true);
+  assert.equal(callNum, 3);
+  assert.ok(res.data.assistantMessage.content.includes('根据工具结果，星辰科技有限公司'));
+  assert.ok(!res.data.assistantMessage.content.includes('大模型二次总结阶段出现异常'));
+});
+
+test('unmatched tool result (matched: false) does not auto-build AI Canvas', () => {
+  const { env, router } = setup();
+  let callNum = 0;
+  env.setLlmHandler((opts) => {
+    callNum++;
+    if (callNum === 1) {
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'get_customer_360', parameters: { keyword: '不存在客户999' } }],
+        chatHistory: [{ role: 'USER', text: 'query' }, { role: 'CHATBOT', text: '' }]
+      };
+    }
+    return { text: '未精确匹配到该客户，已列出部分客户供参考。', model: opts.modelFamily, toolCalls: [], citations: [] };
+  });
+  const res = router.handleRequest({ action: 'chat_send', payload: { message: '查询不存在客户999的客户 360' } });
+  assert.equal(res.ok, true);
+  assert.equal(res.data.canvas, null);
+  assert.equal(res.data.assistantMessage.canvas, null);
+});
+

@@ -54,7 +54,7 @@ define([
     return { note: '', imageFile: null, imageData: null };
   }
 
-  function selectToolsForTurn(allAllowedTools, userText, skill) {
+  function selectToolsForTurn(allAllowedTools, userText, skill, context) {
     const byName = new Map();
     for (const t of allAllowedTools) byName.set(t.name, t);
     const chosen = [];
@@ -67,15 +67,23 @@ define([
     };
 
     const text = String(userText || '');
+    const ctxType = context && context.recordType ? String(context.recordType).toLowerCase() : '';
     const skillTools = skill && Array.isArray(skill.recommended_tools) ? skill.recommended_tools : [];
     for (const st of skillTools) add(st);
+
+    const wantsFulfillmentStatus = /发货|履行|出库|物流|订单|fulfill|ship|sales\s*order|so\d/i.test(text) || ctxType === 'salesorder';
+    if (wantsFulfillmentStatus) {
+      add('get_order_fulfillment_status');
+    }
 
     if (/saved\s*search|保存搜索|schema|表结构|字段列表|custom\s*field/i.test(text)) {
       add('list_saved_searches');
       add('run_saved_search');
       add('discover_schema');
     }
-    if (/新建|创建|修改|更新|编辑|转换|开票|发货|出库|草稿|保存搜索|saved\s*search|create|update|edit|transform|convert|fulfill|draft/i.test(text)) {
+    const readOnlyFulfillmentQuery = /(发货情况|发货状态|履行情况|履行状态|是否发货|发没发|物流|出库情况)/i.test(text)
+      && !/(新建|创建|修改|更新|编辑|转换|转发货|转开票|转发票|开票|草稿|保存搜索|saved\s*search|create|update|edit|transform|convert|draft)/i.test(text);
+    if (!readOnlyFulfillmentQuery && /新建|创建|修改|更新|编辑|转换|开票|发货|出库|草稿|保存搜索|saved\s*search|create|update|edit|transform|convert|fulfill|draft/i.test(text)) {
       add('propose_create_record');
       add('propose_transform_record');
       add('propose_update_record');
@@ -101,12 +109,12 @@ define([
         : `你是 Ask NetSuite，嵌入在 NetSuite Classic UI 中的企业级 ERP AI 助手（对标 Ask Oracle）。`,
       `Current User: ${currentUser.name || currentUser.id} | Role: ${rolePolicy.role_name || rolePolicy.role_id} | Write: ${rolePolicy.can_write_records} | SaveSearch: ${rolePolicy.can_save_search} | AdminStudio: ${rolePolicy.can_admin_studio}`,
       lang === 'en_US'
-        ? 'You HAVE live access to this NetSuite account via your tools (`get_customer_360`, `search_records`, `run_suiteql`, `get_record_detail`, `search_knowledge_base`). For ANY question about customers, vendors, items, orders, invoices, balances, credit limits, inventory, or KPIs, you MUST call the appropriate tool FIRST. NEVER guess or claim you cannot query data without calling a tool first. Prefer `get_customer_360` for customer 360 / credit / orders / invoices inquiries; prefer `search_records` to find records by name/number; use `run_suiteql` for aggregate analytics. For any write/save action, NEVER claim it executed before the user approves the Pending Action card.'
-        : '请优先使用简体中文回答。你可以通过工具直接查询当前 NetSuite 账号的实时数据（`get_customer_360`、`search_records`、`run_suiteql`、`get_record_detail`、`search_knowledge_base`）。凡是涉及客户、供应商、商品、订单、发票、余额、信用额度、库存或业务指标的问题，**必须先调用工具查询**，严禁在不调用工具的情况下回答“无法查询”。查客户 360/信用/订单/发票优先使用 `get_customer_360`；按名称或单号找记录优先用 `search_records`；汇总分析用 `run_suiteql`。任何新建/修改单据、保存 Saved Search、写脚本的操作都必须走审批卡待用户确认。'
+        ? 'You HAVE live access to this NetSuite account via your tools (`get_customer_360`, `get_order_fulfillment_status`, `search_records`, `run_suiteql`, `get_record_detail`, `search_knowledge_base`). For ANY question about customers, vendors, items, orders, fulfillments/shipping, invoices, balances, credit limits, inventory, or KPIs, you MUST call the appropriate tool FIRST. NEVER guess or claim you cannot query data without calling a tool first. Prefer `get_customer_360` for customer 360 / credit / orders / invoices inquiries; prefer `get_order_fulfillment_status` for sales order fulfillment/shipping status; prefer `search_records` to find records by name/number; use `run_suiteql` for aggregate analytics. When the user says "this customer"/"this order", ALWAYS use `Current Page Context` (`recordType`, `recordId`, `tranId`, `entityName`). For any write/save action, NEVER claim it executed before the user approves the Pending Action card.'
+        : '请优先使用简体中文回答。你可以通过工具直接查询当前 NetSuite 账号的实时数据（`get_customer_360`、`get_order_fulfillment_status`、`search_records`、`run_suiteql`、`get_record_detail`、`search_knowledge_base`）。凡是涉及客户、供应商、商品、订单、发货/履行、发票、余额、信用额度、库存或业务指标的问题，**必须先调用工具查询**，严禁在不调用工具的情况下回答“无法查询”。查客户 360/信用/订单/发票优先用 `get_customer_360`；查销售订单发货/履行进度优先用 `get_order_fulfillment_status`；按名称或单号找记录优先用 `search_records`；汇总分析用 `run_suiteql`。当用户提到“该客户/当前客户/该订单/当前订单”时，**必须优先使用 Current Page Context 中的 `recordType`、`recordId`、`tranId`、`entityName`**。任何新建/修改单据、保存 Saved Search、写脚本的操作都必须走审批卡待用户确认。'
     ];
     if (!isSim) {
       lines.push(
-        'SuiteQL tips: customer(id, entityid, companyname, altname, creditlimit, balance, overduebalance, unbilledorders); transaction(id, tranid, type, entity, trandate, duedate, BUILTIN.DF(status) AS status, foreigntotal, foreignamountunpaid, memo); type in (\'SalesOrd\',\'CustInvc\',\'PurchOrd\',\'VendBill\',\'ItemShip\',\'Journal\'). Do NOT use entityname or days_overdue.'
+        'SuiteQL tips: customer(id, entityid, companyname, altname, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold) — do NOT use balance/overduebalance on customer; transaction(id, tranid, type, entity, trandate, BUILTIN.DF(status) AS status, foreigntotal, memo); type in (\'SalesOrd\',\'CustInvc\',\'PurchOrd\',\'VendBill\',\'ItemShip\',\'Journal\'). Do NOT use entityname or days_overdue. Use get_order_fulfillment_status for sales order fulfillment/shipping status.'
       );
     }
     if (context && context.recordType) {
@@ -134,15 +142,20 @@ define([
     return lines.join('\n\n');
   }
 
-  function buildToolFallbackSummary(toolTrace, lastRows, lastMeta, lastCustomer360) {
+  function buildToolFallbackSummary(toolTrace, lastRows, lastMeta, lastCustomer360, lastFulfillment) {
     const lines = ['已完成 ERP 工具查询（大模型二次总结阶段出现异常，以下为原始查询摘要）：'];
-    if (lastCustomer360 && lastCustomer360.summary) {
+    if (lastFulfillment && lastFulfillment.summary) {
+      const s = lastFulfillment.summary;
+      lines.push(`- 销售订单：**${s.matchedOrder}**（客户：${s.customer || '—'}）`);
+      lines.push(`- 当前状态：**${s.status || '—'}**`);
+      lines.push(`- 履行数量：订购 ${s.totalOrderedQty} | 已发货 ${s.totalFulfilledQty} | 待发货 ${s.remainingToFulfillQty} | 关联发货单 ${s.fulfillmentCount} 张`);
+    } else if (lastCustomer360 && lastCustomer360.summary) {
       const s = lastCustomer360.summary;
       lines.push(`- 客户：**${s.displayName}**`);
       lines.push(`- 信用额度：${s.creditLimit} | 当前余额：${s.balance} | 逾期余额：${s.overdueBalance} | 未开票订单：${s.unbilledOrders}`);
       lines.push(`- 关联单据：共 ${s.transactionCount} 条（销售订单 ${s.salesOrderCount}、发票 ${s.invoiceCount}、未结发票 ${s.openInvoiceCount}、逾期发票 ${s.overdueInvoiceCount}）`);
     } else if (lastRows && lastRows.length) {
-      lines.push(`- ${lastMeta && lastMeta.title ? lastMeta.title : '查询结果'}：共返回 **${lastRows.length}** 条记录，请在右侧 **AI Canvas** 查看完整明细。`);
+      lines.push(`- ${lastMeta && lastMeta.title ? lastMeta.title : '查询结果'}：共返回 **${lastRows.length}** 条记录，请点击「打开 AI Canvas」查看完整明细。`);
     } else {
       for (const t of toolTrace) {
         lines.push(`- \`${t.name}\`: ${t.ok ? `成功 (${t.rowCount ?? 0} 条)` : `失败 (${t.error || 'error'})`}`);
@@ -195,7 +208,7 @@ define([
     const skill = payload.skillCode ? skillManager.getSkillByCode(payload.skillCode) : null;
     const kbDocs = kbService.retrieveRelevantDocs(`${userText} ${skill ? skill.name : ''}`, currentUser, { maxDocs: 3 });
     const allAllowedTools = toolRegistry.getToolsForPolicy(rolePolicy);
-    let tools = selectToolsForTurn(allAllowedTools, userText, skill);
+    let tools = selectToolsForTurn(allAllowedTools, userText, skill, context || session.context);
     const chatHistory = sessionStore.getRecentHistory(session.id, currentUser, { maxTurns: 10, maxChars: 5000 }).slice(0, -1);
 
     const preamble = buildPreamble({
@@ -222,7 +235,9 @@ define([
     let canvasArtifact = null;
     let lastSqlRows = null;
     let lastSqlMeta = null;
+    let lastResultMatched = true;
     let lastCustomer360 = null;
+    let lastFulfillment = null;
     let citations = [];
     let circuitBroken = false;
     let fallbackReason = '';
@@ -284,6 +299,45 @@ define([
     }
     if (Array.isArray(llmRes.citations) && llmRes.citations.length) citations = llmRes.citations;
 
+    const tryPlainTextSynthesis = (toolResults) => {
+      if (runtime.getCurrentScript().getRemainingUsage() < govFloor) return null;
+      try {
+        const compactResults = toolTrace.map((t, idx) => ({
+          tool: t.name,
+          ok: t.ok,
+          rowCount: t.rowCount,
+          error: t.error,
+          result: toolResults[idx] && toolResults[idx].outputs ? toolResults[idx].outputs[0] : undefined
+        }));
+        const synthPrompt = lang === 'en_US'
+          ? `User request: ${userText}\n\nERP tool execution results (JSON):\n${JSON.stringify(compactResults).slice(0, 8000)}\n\nSummarize the results clearly for the user based strictly on the JSON above. Do not call tools or fabricate data.`
+          : `用户问题：${userText}\n\nERP 工具查询结果（JSON）：\n${JSON.stringify(compactResults).slice(0, 8000)}\n\n请严格依据上述工具返回数据，用清晰简洁的简体中文直接回答用户问题。不要再调用工具，也不要编造不存在的数据。`;
+        const synthRes = llmGateway.generate({
+          providerId: payload.providerId,
+          preamble,
+          prompt: synthPrompt,
+          chatHistory: [],
+          tools: undefined,
+          toolResults: undefined,
+          documents: undefined,
+          effort: payload.effort || userPref.default_effort || 'AUTO',
+          maxTokens: 1500
+        });
+        if (synthRes && !synthRes.fallbackNeeded && synthRes.text) {
+          if (synthRes.usage) {
+            totalPromptTokens += synthRes.usage.promptTokens || 0;
+            totalCompletionTokens += synthRes.usage.completionTokens || 0;
+          }
+          if (Array.isArray(synthRes.citations) && synthRes.citations.length) citations = synthRes.citations;
+          return Object.assign({}, synthRes, { toolCalls: [] });
+        }
+      } catch (synthErr) {
+        log.error('Plain-text synthesis fallback failed', synthErr.message);
+        llmFallbackErrors.push({ stage: 'plain_text_synthesis', code: synthErr.name || 'ERROR', message: synthErr.message });
+      }
+      return null;
+    };
+
     let round = 0;
     let historyForLoop = llmRes.chatHistory || chatHistory;
     while (llmRes.toolCalls && llmRes.toolCalls.length > 0 && round < maxRounds) {
@@ -310,8 +364,12 @@ define([
         if (tc.name === 'get_customer_360' && result.ok && result.matched) {
           lastCustomer360 = result;
         }
+        if (tc.name === 'get_order_fulfillment_status' && result.ok && result.matched !== false) {
+          lastFulfillment = result;
+        }
         if (result.ok && Array.isArray(result.rows) && result.rows.length > 0) {
           lastSqlRows = result.rows;
+          lastResultMatched = result.matched !== false;
           lastSqlMeta = { sql: result.sql || '', title: result.purpose || result.title || (skill ? skill.name : '查询分析画布') };
         }
         toolResults.push({ name: tc.name, rawCall: tc.rawCall, parameters: tc.parameters || {}, outputs: [result] });
@@ -337,8 +395,9 @@ define([
         if (followUp.fallbackNeeded) {
           llmFallbackErrors.push({ stage: `round${round + 1}_followup`, code: followUp.errorCode || 'TOOL_ERROR', message: followUp.error || '' });
           fallbackReason = fallbackReason || `${followUp.errorCode || 'TOOL_ERROR'}: ${followUp.error || ''}`;
-          llmRes = Object.assign({}, followUp, {
-            text: buildToolFallbackSummary(toolTrace, lastSqlRows, lastSqlMeta, lastCustomer360),
+          const synthesized = tryPlainTextSynthesis(toolResults);
+          llmRes = synthesized || Object.assign({}, followUp, {
+            text: buildToolFallbackSummary(toolTrace, lastSqlRows, lastSqlMeta, lastCustomer360, lastFulfillment),
             toolCalls: []
           });
           break;
@@ -348,8 +407,9 @@ define([
         log.error('Follow-up LLM turn failed after tool execution', followErr.message);
         llmFallbackErrors.push({ stage: `round${round + 1}_followup`, code: followErr.name || 'ERROR', message: followErr.message });
         fallbackReason = fallbackReason || followErr.message;
-        llmRes = Object.assign({}, llmRes, {
-          text: buildToolFallbackSummary(toolTrace, lastSqlRows, lastSqlMeta, lastCustomer360),
+        const synthesized = tryPlainTextSynthesis(toolResults);
+        llmRes = synthesized || Object.assign({}, llmRes, {
+          text: buildToolFallbackSummary(toolTrace, lastSqlRows, lastSqlMeta, lastCustomer360, lastFulfillment),
           toolCalls: []
         });
         break;
@@ -365,14 +425,14 @@ define([
 
     let finalText = llmRes.text || '';
     if (circuitBroken) {
-      finalText = `${i18n.t(lang, 'govCircuitBreak')}\n\n${finalText || (lastSqlRows ? `已成功获取 ${lastSqlRows.length} 条 ERP 记录，请在右侧 AI Canvas 中查看完整数据与图表。` : '已完成前序工具查询。')}`;
+      finalText = `${i18n.t(lang, 'govCircuitBreak')}\n\n${finalText || (lastSqlRows ? `已成功获取 ${lastSqlRows.length} 条 ERP 记录，请在 AI Canvas 中查看完整数据与图表。` : '已完成前序工具查询。')}`;
     }
 
     // Parse optional structured canvas/options embedded by model, else auto-build Canvas for tabular/analytics results
     const structured = extractStructuredJson(finalText);
     if (structured && structured.canvas) {
       canvasArtifact = canvasBuilder.normalizeCanvas(structured.canvas, { version: previousCanvasVersion + 1, sourceSql: lastSqlMeta ? lastSqlMeta.sql : '' });
-    } else if (lastSqlRows && lastSqlRows.length > 0 && ((skill && skill.output_mode === 'CANVAS') || lastCustomer360 || lastSqlRows.length >= 2 || /图|canvas|chart|分析|汇总|逾期|预警|排行|360/i.test(userText))) {
+    } else if (lastSqlRows && lastSqlRows.length > 0 && lastResultMatched && ((skill && skill.output_mode === 'CANVAS') || lastCustomer360 || lastFulfillment || lastSqlRows.length >= 2 || /图|canvas|chart|分析|汇总|逾期|预警|排行|360/i.test(userText))) {
       canvasArtifact = canvasBuilder.buildAutoCanvasFromQuery({
         title: lastSqlMeta.title,
         summary: `基于实时 ERP 查询共返回 ${lastSqlRows.length} 条记录`,

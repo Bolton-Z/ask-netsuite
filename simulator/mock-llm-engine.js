@@ -75,6 +75,33 @@ function createMockLlmHandler() {
         };
       }
 
+      if (toolName === 'get_order_fulfillment_status') {
+        if (!out.ok) {
+          return {
+            text: isEn ? `Order fulfillment lookup failed: ${out.error}` : `订单发货状态查询失败：${out.error}`,
+            model, toolCalls: [], citations: [],
+            usage: { promptTokens: 260, completionTokens: 45, totalTokens: 305 }
+          };
+        }
+        if (out.matched === false) {
+          return {
+            text: isEn
+              ? `No matching sales order found for the given criteria.`
+              : `未找到匹配的销售订单，请核对订单号（如 \`SO-2026-1001\` / \`SO1168\`）或客户名称。`,
+            model, toolCalls: [], citations: cite,
+            usage: { promptTokens: 280, completionTokens: 55, totalTokens: 335 }
+          };
+        }
+        const s = out.summary || {};
+        return {
+          text: isEn
+            ? `**Fulfillment Status: ${s.matchedOrder}**\n\n- Customer: **${s.customer || '—'}**\n- Status: **${s.status || '—'}**\n- Ordered Qty: **${s.totalOrderedQty || 0}** | Fulfilled: **${s.totalFulfilledQty || 0}** | Remaining: **${s.remainingToFulfillQty || 0}**\n- Linked Item Fulfillments: **${s.fulfillmentCount || 0}**`
+            : `已为您查询销售订单 **${s.matchedOrder}** 的发货与履行进度：\n\n- 客户：**${s.customer || '—'}**\n- 订单状态：**${s.status || '—'}**\n- 数量汇总：订购 **${s.totalOrderedQty || 0}** | 已发货 **${s.totalFulfilledQty || 0}** | 待发货 **${s.remainingToFulfillQty || 0}**\n- 关联发货单：**${s.fulfillmentCount || 0} 张**\n\n明细已在 **AI Canvas** 中就绪。`,
+          model, toolCalls: [], citations: cite,
+          usage: { promptTokens: 390, completionTokens: 120, totalTokens: 510 }
+        };
+      }
+
       if (toolName === 'search_records') {
         const rows = Array.isArray(out.rows) ? out.rows : [];
         if (out.ok === false) {
@@ -275,6 +302,29 @@ function createMockLlmHandler() {
         toolCalls: [{ name: 'propose_transform_record', parameters: { fromType: 'salesorder', fromId: '1001', toType: 'invoice', summary: '将 SO-2026-1001（星辰科技有限公司）转换为 Invoice 草稿' } }],
         citations: [],
         usage: { promptTokens: 270, completionTokens: 50, totalTokens: 320 }
+      };
+    }
+
+    // 4b. Order Fulfillment Status lookup (read-only)
+    if (/(发货情况|发货状态|履行情况|履行状态|是否发货|发没发|物流|fulfillment\s*status|shipping\s*status)/i.test(pLower) && allowedTools.has('get_order_fulfillment_status')) {
+      const tranMatch = prompt.match(/\b(SO[-A-Z0-9]*\d+)\b/i);
+      const params = {};
+      if (tranMatch) {
+        params.tranId = tranMatch[1];
+      } else if (/星辰科技/.test(prompt)) {
+        params.customerKeyword = '星辰科技';
+      } else if (/晶能源/.test(prompt)) {
+        params.customerKeyword = '晶能源科技';
+      } else {
+        const custMatch = prompt.match(/查询\s*(.+?)\s*的?\s*(?:发货|履行|出库|物流)/i);
+        if (custMatch && custMatch[1]) params.customerKeyword = custMatch[1].trim();
+      }
+      return {
+        text: '',
+        model,
+        toolCalls: [{ name: 'get_order_fulfillment_status', parameters: params }],
+        citations: [],
+        usage: { promptTokens: 255, completionTokens: 45, totalTokens: 300 }
       };
     }
 

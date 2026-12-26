@@ -66,8 +66,24 @@ define([
       const recId = ctx.newRecord.id ? String(ctx.newRecord.id) : '';
       let tranId = '';
       let entityName = '';
-      try { tranId = String(ctx.newRecord.getValue({ fieldId: 'tranid' }) || ''); } catch (_) {}
-      try { entityName = String(ctx.newRecord.getText ? ctx.newRecord.getText({ fieldId: 'entity' }) : (ctx.newRecord.getValue({ fieldId: 'companyname' }) || '')); } catch (_) {}
+      const readField = (fnName, fieldId) => {
+        try {
+          if (typeof ctx.newRecord[fnName] === 'function') {
+            return String(ctx.newRecord[fnName]({ fieldId }) || '').trim();
+          }
+        } catch (_) {}
+        return '';
+      };
+      if (recType === 'customer' || recType === 'vendor') {
+        entityName = readField('getValue', 'companyname')
+          || readField('getValue', 'altname')
+          || readField('getValue', 'entityid');
+      } else {
+        tranId = readField('getValue', 'tranid');
+        entityName = readField('getText', 'entity')
+          || readField('getValue', 'entityname')
+          || readField('getValue', 'companyname');
+      }
 
       const drawerUrl = resolveWorkbenchUrl({
         mode: 'drawer',
@@ -86,17 +102,17 @@ define([
       const contextPayload = { recordType: recType, recordId: recId, tranId, entityName };
 
       const oBadgeSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6.5" width="18" height="11" rx="5.5" stroke="#FFFFFF" stroke-width="2.5"/></svg>';
-      const ctxTitle = tranId || `${recType}${recId ? ' #' + recId : ''}`;
+      const ctxTitle = tranId || entityName || `${recType}${recId ? ' #' + recId : ''}`;
 
       const html =
         '<div id="askns-drawer-root">' +
         '<style>' +
-        '.askns-fab{position:fixed;right:18px;bottom:16px;z-index:9990;display:inline-flex;align-items:center;gap:10px;padding:5px 6px 5px 12px;border:1px solid rgba(255,255,255,0.16);border-radius:12px;background:#15232E;color:#F4F7F9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,0.34);cursor:pointer;transition:transform .16s ease,box-shadow .16s ease;}' +
+        '.askns-fab{position:fixed;right:18px;bottom:16px;z-index:2147483000;display:inline-flex;align-items:center;gap:10px;padding:5px 6px 5px 12px;border:1px solid rgba(255,255,255,0.16);border-radius:12px;background:#15232E;color:#F4F7F9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,0.34);cursor:pointer;transition:transform .16s ease,box-shadow .16s ease;}' +
         '.askns-fab:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(0,0,0,0.42);}' +
         '.askns-fab-badge{display:inline-flex;width:30px;height:30px;border-radius:8px;background:#C74634;color:#fff;align-items:center;justify-content:center;}' +
-        '.askns-backdrop{display:none;position:fixed;inset:0;background:rgba(8,18,26,0.38);z-index:9991;}' +
+        '.askns-backdrop{display:none;position:fixed;inset:0;background:rgba(8,18,26,0.38);z-index:2147483001;}' +
         '.askns-backdrop.open{display:block;}' +
-        '.askns-drawer{position:fixed;top:0;right:0;width:440px;max-width:96vw;height:100vh;background:#102430;z-index:9992;box-shadow:-16px 0 42px rgba(6,15,22,0.45);transform:translateX(100%);transition:transform .24s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,0.14);}' +
+        '.askns-drawer{position:fixed;top:0;right:0;width:440px;max-width:96vw;height:100vh;background:#102430;z-index:2147483002;box-shadow:-16px 0 42px rgba(6,15,22,0.45);transform:translateX(100%);transition:transform .24s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,0.14);}' +
         '.askns-drawer.open{transform:translateX(0);}' +
         '.askns-drawer-frame{flex:1;width:100%;height:100%;border:none;background:#102430;}' +
         '</style>' +

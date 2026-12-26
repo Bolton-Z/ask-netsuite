@@ -314,7 +314,7 @@
         state.messages.push(asst);
         if (asst.canvas) {
           state.activeCanvasMsgId = asst.id;
-          state.canvasOpen = true;
+          state.canvasOpen = BOOT.mode !== 'drawer';
           state.canvasSort = { key: null, dir: 'asc' };
         }
       }
@@ -657,10 +657,35 @@
 
   function renderDrawerWelcome() {
     const firstName = getGreetingName(state.user);
-    const hasCtx = Boolean(state.context && state.context.recordType && state.context.recordId);
-    const findPrompt = hasCtx
-      ? t(`请查询当前 ${state.context.recordType} #${state.context.recordId}（${state.context.tranId || ''}）的详细信息和关联记录`, `Inspect details and related records for ${state.context.recordType} #${state.context.recordId}`)
-      : t('请帮我查找最近的客户和销售订单列表，并说明我可以如何按名称查询详细信息', 'List recent customers and sales orders and explain how to look up details by name');
+    const ctx = state.context || {};
+    const hasCtx = Boolean(ctx.recordType && ctx.recordId);
+    const ctxType = String(ctx.recordType || '').toLowerCase();
+    let findPrompt;
+    if (hasCtx && ctxType === 'customer') {
+      const namePart = ctx.entityName ? `「${ctx.entityName}」` : '';
+      findPrompt = t(
+        `请查询当前客户${namePart}（ID: ${ctx.recordId}）的客户 360 信息（订单、发票、信用额度和逾期情况）`,
+        `Fetch Customer 360 details (orders, invoices, credit limit, and overdue balance) for customer${ctx.entityName ? ` "${ctx.entityName}"` : ''} (ID: ${ctx.recordId})`
+      );
+    } else if (hasCtx && ctxType === 'salesorder') {
+      const orderRef = ctx.tranId || `#${ctx.recordId}`;
+      const custPart = ctx.entityName ? `（客户：${ctx.entityName}）` : '';
+      findPrompt = t(
+        `请查询当前销售订单 ${orderRef}${custPart} 的详细信息、行明细和发货/开票状态`,
+        `Inspect sales order ${orderRef}${ctx.entityName ? ` (customer: ${ctx.entityName})` : ''} details, line items, and fulfillment/billing status`
+      );
+    } else if (hasCtx) {
+      const label = [ctx.tranId, ctx.entityName].filter(Boolean).join(' · ');
+      findPrompt = t(
+        `请查询当前 ${ctx.recordType} #${ctx.recordId}${label ? `（${label}）` : ''} 的详细信息和关联记录`,
+        `Inspect details and related records for ${ctx.recordType} #${ctx.recordId}${label ? ` (${label})` : ''}`
+      );
+    } else {
+      findPrompt = t(
+        '请帮我查找最近的客户和销售订单列表，并说明我可以如何按名称查询详细信息',
+        'List recent customers and sales orders and explain how to look up details by name'
+      );
+    }
 
     const rows = [
       { icon: ICONS.docSearch, label: t('查找记录和详细信息', 'Find records and details'), prompt: findPrompt },
@@ -770,6 +795,7 @@
 
     return `<aside class="ns-canvas-pane">
       <div class="ns-canvas-hd">
+        ${BOOT.mode === 'drawer' ? `<button type="button" class="ns-btn-ghost" style="flex:0;padding:4px 9px;font-size:12px;" data-action="close-canvas">${t('← 返回对话', '← Back to chat')}</button>` : ''}
         <div class="ns-canvas-hd-title">📊 ${esc(c.title || 'AI Canvas')}</div>
         <button type="button" class="ns-icon-btn" data-action="close-canvas" title="${t('关闭', 'Close')}">✕</button>
       </div>

@@ -101,3 +101,80 @@ test('getCustomer360 handles bilingual keywords, no-match sample fallback, searc
   assert.equal(bad.code, 'SSS_SEARCH_ERROR_OCCURRED');
   assert.ok(bad.hint && bad.hint.includes('get_customer_360'));
 });
+
+test('getCustomer360 accepts numeric internal ID keyword (501 and #501)', () => {
+  const { analytics } = setup();
+  const byPlain = analytics.getCustomer360({ keyword: '501' });
+  assert.equal(byPlain.ok, true);
+  assert.equal(byPlain.matched, true);
+  assert.ok(byPlain.summary.displayName.includes('星辰科技'));
+
+  const byHash = analytics.getCustomer360({ keyword: '#501' });
+  assert.equal(byHash.ok, true);
+  assert.equal(byHash.matched, true);
+  assert.equal(byHash.summary.displayName, byPlain.summary.displayName);
+});
+
+test('getOrderFulfillmentStatus resolves by tranId and customerKeyword', () => {
+  const { analytics } = setup();
+  const byTran = analytics.getOrderFulfillmentStatus({ tranId: 'SO-2026-1001' });
+  assert.equal(byTran.ok, true);
+  assert.equal(byTran.matched, true);
+  assert.equal(byTran.summary.matchedOrder, 'SO-2026-1001');
+  assert.ok(byTran.rows.length >= 1);
+
+  const byCust = analytics.getOrderFulfillmentStatus({ customerKeyword: '星辰科技' });
+  assert.equal(byCust.ok, true);
+  assert.equal(byCust.matched, true);
+  assert.ok(byCust.summary.orderCount >= 1);
+});
+
+test('runSearchFallback preserves real column keys when search.create mutates string columns to search.Column objects', () => {
+  const { env, analytics } = setup();
+  const origQuery = env.modules['N/query'].runSuiteQL;
+  const origCreate = env.modules['N/search'].create;
+
+  // Force SuiteQL failure so getCustomer360 falls through to N/search fallback
+  env.modules['N/query'].runSuiteQL = () => {
+    const err = new Error('Simulated SuiteQL error');
+    err.name = 'SSS_SEARCH_ERROR_OCCURRED';
+    throw err;
+  };
+  env.modules['N/search'].create = (opts) => {
+    // Mimic real NetSuite mutating string array entries in-place into search.Column objects
+    const mutatedCols = (opts.columns || []).map((c) => {
+      const name = typeof c === 'string' ? c : c.name;
+      return { name, toString: () => 'search.Column' };
+    });
+    if (Array.isArray(opts.columns)) {
+      for (let i = 0; i < opts.columns.length; i++) opts.columns[i] = mutatedCols[i];
+    }
+    const hasFilters = Array.isArray(opts.filters) && opts.filters.length > 0;
+    return {
+      run: () => ({
+        getRange: () => (hasFilters ? [] : [{
+          id: '501',
+          getValue: (col) => {
+            const key = typeof col === 'string' ? col : col.name;
+            const fakeRow = { entityid: 'CUST501', companyname: '星辰科技有限公司', balance: 520000, overduebalance: 120000, creditlimit: 1000000 };
+            return fakeRow[key] !== undefined ? fakeRow[key] : null;
+          },
+          getText: () => ''
+        }])
+      })
+    };
+  };
+
+  try {
+    const res = analytics.getCustomer360({ keyword: '不存在客户XYZ' });
+    assert.equal(res.ok, true);
+    assert.equal(res.matched, false);
+    assert.ok(res.rows.length === 1);
+    assert.equal(res.rows[0].companyname, '星辰科技有限公司');
+    assert.equal(res.rows[0]['search.Column'], undefined);
+  } finally {
+    env.modules['N/query'].runSuiteQL = origQuery;
+    env.modules['N/search'].create = origCreate;
+  }
+});
+

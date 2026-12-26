@@ -69,12 +69,17 @@ define(['N/record', 'N/search', 'N/runtime', 'N/cache', 'N/log'], (record, searc
   }
 
   function searchAll(type, columns) {
+    const colNames = (columns || []).map((c) => (typeof c === 'string' ? c : c.name));
+    const searchCols = colNames.map((n) => (search.createColumn ? search.createColumn({ name: n }) : n));
     const rows = [];
     try {
-      const s = search.create({ type, filters: [], columns });
+      const s = search.create({ type, filters: [], columns: searchCols });
       s.run().each((r) => {
         const obj = { id: Number(r.id) || r.id };
-        for (const col of columns) obj[col] = r.getValue(col);
+        for (let i = 0; i < colNames.length; i++) {
+          const name = colNames[i];
+          obj[name] = r.getValue(searchCols[i]);
+        }
         rows.push(obj);
         return rows.length < 500;
       });

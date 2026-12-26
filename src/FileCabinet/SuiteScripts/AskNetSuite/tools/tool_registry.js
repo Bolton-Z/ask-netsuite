@@ -4,7 +4,8 @@
  */
 define(['./tool_analytics', './tool_records', './tool_admin', './tool_navigation'], (analytics, records, admin, nav) => {
   const TOOL_DEFS = [
-    { name: 'get_customer_360', description: "Retrieve a NetSuite customer's full 360 profile: credit limit, balance, overdue balance, unbilled orders, and recent sales orders/invoices/payments. Prefer this for any customer 360 or customer credit/order/invoice inquiry.", category: 'READ', parameters: [{ name: 'keyword', description: 'Customer name, Chinese or English company name, or entity ID', type: 'STRING' }, { name: 'customerId', description: 'Optional internal customer ID', type: 'STRING' }] },
+    { name: 'get_customer_360', description: "Retrieve a NetSuite customer's full 360 profile: credit limit, balance, overdue balance, unbilled orders, and recent sales orders/invoices/payments. Prefer this for any customer 360 or customer credit/order/invoice inquiry.", category: 'READ', parameters: [{ name: 'keyword', description: 'Customer name, Chinese or English company name, entity ID, or numeric internal ID', type: 'STRING' }, { name: 'customerId', description: 'Optional internal customer ID', type: 'STRING' }] },
+    { name: 'get_order_fulfillment_status', description: 'Check fulfillment/shipment status, ordered vs shipped line quantities, and linked Item Fulfillments for a Sales Order (by tranId like SO1168, internal orderId, or customer name). Prefer this for any order fulfillment/shipping status inquiry.', category: 'READ', parameters: [{ name: 'tranId', description: 'Optional Sales Order number (e.g. SO1168, SO-2026-1001)', type: 'STRING' }, { name: 'orderId', description: 'Optional internal Sales Order ID', type: 'STRING' }, { name: 'customerKeyword', description: 'Optional customer name/keyword to list their Sales Orders and fulfillment status', type: 'STRING' }] },
     { name: 'search_records', description: 'Search NetSuite records (customer, vendor, item, transaction, salesorder, invoice, purchaseorder, vendorbill, employee) by name, number, or keyword.', category: 'READ', parameters: [{ name: 'recordType', description: 'Record type: customer, vendor, item, transaction, salesorder, invoice, purchaseorder, vendorbill, or employee', type: 'STRING', required: true }, { name: 'keyword', description: 'Optional search keyword or document number', type: 'STRING' }, { name: 'limit', description: 'Max rows to return (default 20)', type: 'INTEGER' }] },
     { name: 'discover_schema', description: 'Discover NetSuite tables, enabled features, and custom fields for SuiteQL queries.', category: 'READ', parameters: [{ name: 'topic', description: 'Domain topic such as finance, sales, warehouse', type: 'STRING' }] },
     { name: 'run_suiteql', description: 'Execute a read-only SELECT SuiteQL query against NetSuite ERP data.', category: 'READ', parameters: [{ name: 'sql', description: 'Read-only SELECT SuiteQL query', type: 'STRING', required: true }, { name: 'purpose', description: 'Short explanation of what this query retrieves', type: 'STRING' }] },
@@ -48,6 +49,7 @@ define(['./tool_analytics', './tool_records', './tool_admin', './tool_navigation
     try {
       switch (name) {
         case 'get_customer_360': return analytics.getCustomer360(args);
+        case 'get_order_fulfillment_status': return analytics.getOrderFulfillmentStatus(args);
         case 'search_records': return analytics.searchRecords(args);
         case 'discover_schema': return analytics.discoverSchema(args);
         case 'run_suiteql': return analytics.runSuiteQl(args);
