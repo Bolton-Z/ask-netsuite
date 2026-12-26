@@ -791,23 +791,33 @@
         `</tbody></table></div>`;
     }
 
-    const chartsHtml = charts.map((ch) => `<div class="ns-chart-card">${window.AskNsCharts ? window.AskNsCharts.renderChart(ch) : ''}</div>`).join('');
+    const isDrawer = BOOT.mode === 'drawer';
+    const chartTheme = isDrawer ? 'dark' : 'light';
+    const chartsHtml = charts.map((ch) => `<div class="ns-chart-card">${window.AskNsCharts ? window.AskNsCharts.renderChart(ch, { theme: chartTheme }) : ''}</div>`).join('');
+
+    const headerHtml = isDrawer
+      ? `<div class="ns-canvas-hd">
+          <button type="button" class="ns-canvas-back" data-action="close-canvas">${t('← 返回对话', '← Back')}</button>
+          <div class="ns-canvas-hd-title">📊 ${esc(c.title || 'AI Canvas')}</div>
+          <button type="button" class="ns-oracle-icon-btn" data-action="expand-workbench" title="${t('展开完整工作台', 'Expand to Workbench')}">${ICONS.expand}</button>
+          <button type="button" class="ns-oracle-icon-btn" data-action="close-canvas" title="${t('关闭', 'Close')}">✕</button>
+        </div>`
+      : `<div class="ns-canvas-hd">
+          <div class="ns-canvas-hd-title">📊 ${esc(c.title || 'AI Canvas')}</div>
+          <button type="button" class="ns-icon-btn" data-action="close-canvas" title="${t('关闭', 'Close')}">✕</button>
+        </div>`;
 
     return `<aside class="ns-canvas-pane">
-      <div class="ns-canvas-hd">
-        ${BOOT.mode === 'drawer' ? `<button type="button" class="ns-btn-ghost" style="flex:0;padding:4px 9px;font-size:12px;" data-action="close-canvas">${t('← 返回对话', '← Back to chat')}</button>` : ''}
-        <div class="ns-canvas-hd-title">📊 ${esc(c.title || 'AI Canvas')}</div>
-        <button type="button" class="ns-icon-btn" data-action="close-canvas" title="${t('关闭', 'Close')}">✕</button>
-      </div>
+      ${headerHtml}
       <div class="ns-canvas-tools">
         <select class="ns-select-sm" id="ns-canvas-ver">
           ${canvasMsgs.map((m) => `<option value="${esc(m.id)}"${String(m.id) === String(active.msg.id) ? ' selected' : ''}>v${esc(m.canvas.version || 1)} · ${esc(m.canvas.title || '')}</option>`).join('')}
         </select>
         <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="export-csv">CSV</button>
-        <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="print-canvas">PDF / ${t('打印', 'Print')}</button>
+        <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="print-canvas" title="PDF / ${t('打印', 'Print')}">${isDrawer ? 'PDF' : `PDF / ${t('打印', 'Print')}`}</button>
       </div>
       <div class="ns-canvas-body">
-        ${c.summary ? `<div style="font-size:12.5px;color:var(--ink-2);">${esc(c.summary)}</div>` : ''}
+        ${c.summary ? `<div class="ns-canvas-summary">${esc(c.summary)}</div>` : ''}
         ${kpis.length ? `<div class="ns-kpi-grid">${kpis.map((k) => `<div class="ns-kpi-card ${esc(k.tone || 'neutral')}"><div class="ns-kpi-label">${esc(k.label)}</div><div class="ns-kpi-value">${esc(k.value)}</div><div class="ns-kpi-sub">${esc(k.sub || '')}</div></div>`).join('')}</div>` : ''}
         ${chartsHtml}
         ${tableHtml}

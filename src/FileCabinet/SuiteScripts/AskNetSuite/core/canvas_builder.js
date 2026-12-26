@@ -63,20 +63,46 @@ define([], () => {
     return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
   }
 
+  const FIELD_LABELS = {
+    total: '金额',
+    foreigntotal: '金额',
+    amountremaining: '未结金额',
+    foreignamountunpaid: '未结金额',
+    balance: '余额',
+    overduebalance: '逾期余额',
+    qty_ordered: '数量',
+    quantity: '数量',
+    days_overdue: '逾期天数',
+    tranid: '单号',
+    companyname: '名称',
+    entityname: '名称',
+    itemname: '商品',
+    itemid: '商品'
+  };
+
+  function readableLabel(key) {
+    const k = String(key || '');
+    return FIELD_LABELS[k.toLowerCase()] || k;
+  }
+
   function buildAutoCanvasFromQuery({ title, summary, rows, sql, previousVersion = 0, labelKey, valueKey }) {
     if (!Array.isArray(rows) || rows.length === 0) return null;
     const keys = Object.keys(rows[0]);
     const numericKeys = keys.filter((k) => rows.some((r) => typeof r[k] === 'number' && !isNaN(r[k])) && !/(^id$|_id$|^entity$|^item$|^subsidiary$)/i.test(k));
     const textKeys = keys.filter((k) => !numericKeys.includes(k));
-    const lblKey = labelKey || textKeys[0] || keys[0];
+    const preferredLabels = ['tranid', 'companyname', 'entityname', 'itemname', 'itemid', 'periodname', 'name', 'title', 'type', 'status'];
+    const preferredLblKey = preferredLabels.map((p) => keys.find((k) => k.toLowerCase() === p)).find(Boolean);
+    const lblKey = labelKey || preferredLblKey || textKeys.find((k) => !/(^id$|_id$)/i.test(k)) || textKeys[0] || keys[0];
     const valKey = valueKey || numericKeys.find((k) => /amount|total|remaining|balance|qty|quantity|days/i.test(k)) || numericKeys[0];
+    const lblText = readableLabel(lblKey);
+    const valText = readableLabel(valKey);
 
     const kpis = [{ label: '记录数', value: String(rows.length), sub: 'Rows Returned', tone: 'neutral' }];
     if (valKey) {
       const total = rows.reduce((s, r) => s + (Number(r[valKey]) || 0), 0);
       const maxVal = Math.max(...rows.map((r) => Number(r[valKey]) || 0));
-      kpis.push({ label: `${valKey} 合计`, value: formatCompactNumber(total), sub: `Total ${valKey}`, tone: total < 0 ? 'danger' : 'positive' });
-      kpis.push({ label: `${valKey} 峰值`, value: formatCompactNumber(maxVal), sub: `Max ${valKey}`, tone: 'warning' });
+      kpis.push({ label: `${valText} 合计`, value: formatCompactNumber(total), sub: `Total (${valKey})`, tone: total < 0 ? 'danger' : 'positive' });
+      kpis.push({ label: `${valText} 峰值`, value: formatCompactNumber(maxVal), sub: `Max (${valKey})`, tone: 'warning' });
     }
 
     const charts = [];
@@ -84,7 +110,7 @@ define([], () => {
       const top = rows.slice(0, 10);
       charts.push({
         type: /date|period|month/i.test(lblKey) ? 'line' : 'bar',
-        title: `${valKey} 按 ${lblKey} 分布`,
+        title: `${valText} 按 ${lblText} 分布`,
         labels: top.map((r) => String(r[lblKey] ?? '')),
         values: top.map((r) => Number(r[valKey]) || 0),
         unit: ''

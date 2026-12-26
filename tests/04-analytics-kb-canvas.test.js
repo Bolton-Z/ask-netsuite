@@ -178,3 +178,20 @@ test('runSearchFallback preserves real column keys when search.create mutates st
   }
 });
 
+test('buildAutoCanvasFromQuery prefers tranid over id and formats readable KPI/chart labels', () => {
+  const { canvas } = setup();
+  const c = canvas.buildAutoCanvasFromQuery({
+    title: '客户 360',
+    rows: [
+      { id: '27442', tranid: 'PY0000717', total: 357000 },
+      { id: '27352', tranid: 'PY0000687', total: 459100 }
+    ]
+  });
+  assert.equal(c.charts[0].title, '金额 按 单号 分布');
+  assert.deepEqual(c.charts[0].labels, ['PY0000717', 'PY0000687']);
+  assert.equal(c.kpis[1].label, '金额 合计');
+  assert.equal(c.kpis[1].sub, 'Total (total)');
+  assert.equal(c.kpis[2].label, '金额 峰值');
+  assert.equal(c.kpis[2].sub, 'Max (total)');
+});
+

@@ -37,22 +37,45 @@ test('askns-zip produces valid CRC32, PK headers, EOCD, and UTF-8 Chinese filena
   assert.ok(buf.includes(Buffer.from('Objects/中文说明.txt', 'utf8')));
 });
 
-test('askns-charts renders bar, line, and pie SVGs and escapes XSS payloads', () => {
+test('askns-charts renders bar, line, and pie SVGs in light and dark themes and escapes XSS payloads', () => {
   const charts = require(path.join(webDir, 'askns-charts.js'));
   const xss = '<script>alert(1)</script>';
   for (const type of ['bar', 'line', 'pie']) {
-    const svg = charts.renderChart({
+    const lightSvg = charts.renderChart({
       type,
       title: `Chart ${xss}`,
       labels: [xss, '客户B', '客户C'],
       values: [12000, 8500, 4200],
       unit: 'CNY'
     });
-    assert.ok(svg.startsWith('<svg '), `${type} should start with <svg`);
-    assert.ok(svg.endsWith('</svg>'), `${type} should end with </svg>`);
-    assert.ok(!svg.includes('<script>'), `${type} must escape <script>`);
-    assert.ok(svg.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(lightSvg.startsWith('<svg '), `${type} should start with <svg`);
+    assert.ok(lightSvg.endsWith('</svg>'), `${type} should end with </svg>`);
+    assert.ok(!lightSvg.includes('<script>'), `${type} must escape <script>`);
+    assert.ok(lightSvg.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(lightSvg.includes('#161513'), `${type} light theme title color`);
+    if (type === 'pie') assert.ok(lightSvg.includes('#FFFFFF'), 'pie light theme hole/stroke color');
+
+    const darkSvg = charts.renderChart({
+      type,
+      title: `Chart ${xss}`,
+      labels: [xss, '客户B', '客户C'],
+      values: [12000, 8500, 4200],
+      unit: 'CNY'
+    }, { theme: 'dark' });
+    assert.ok(darkSvg.startsWith('<svg '), `${type} dark should start with <svg`);
+    assert.ok(!darkSvg.includes('<script>'), `${type} dark must escape <script>`);
+    assert.ok(darkSvg.includes('#F4F8FA'), `${type} dark theme title color`);
+    if (type === 'pie') assert.ok(darkSvg.includes('#0E202B'), 'pie dark theme hole/stroke color');
   }
+});
+
+test('askns-styles.css keeps drawer Canvas in Dark Redwood theme without forcing color-scheme: light', () => {
+  const fs = require('node:fs');
+  const css = fs.readFileSync(path.join(webDir, 'askns-styles.css'), 'utf8');
+  const match = css.match(/body\.mode-drawer\s+\.ns-canvas-pane\s*\{([^}]*)\}/);
+  assert.ok(match, 'body.mode-drawer .ns-canvas-pane rule must exist');
+  assert.ok(match[1].includes('color-scheme: dark;'), 'drawer Canvas must use color-scheme: dark');
+  assert.ok(!match[1].includes('color-scheme: light'), 'drawer Canvas must not force color-scheme: light');
 });
 
 test('web JS files pass node --check syntax validation', () => {
