@@ -43,8 +43,50 @@ define(['N/record', 'N/search', 'N/file', 'N/log', './config_service'], (record,
     return scope.some((s) => String(s).toLowerCase() === rid || String(s) === rnum);
   }
 
+  const OFFICIAL_PLAYBOOKS = [
+    {
+      id: 'builtin_finance_close_playbook',
+      title: 'NetSuite 财务分析与月结关账官方实战手册',
+      category: 'FINANCE',
+      file_id: '/SuiteScripts/AskNetSuite/kb/netsuite_finance_close_playbook.md',
+      summary: '差异分析（实际 vs 预算/上期）、GL 正负号规则、未关账初步值与未抵消汇总口径、未过账/抵消核查与信用敞口 RB-FIN-027',
+      role_scope: ['customrole_finance_mgr'],
+      is_active: true,
+      is_builtin: true
+    },
+    {
+      id: 'builtin_suitescript_owasp_safe_guide',
+      title: 'NetSuite SuiteScript 2.1 升级、OWASP 安全与 SDF 规范手册',
+      category: 'ADMIN',
+      file_id: '/SuiteScripts/AskNetSuite/kb/netsuite_suitescript_owasp_safe_guide.md',
+      summary: 'SS1.0->2.1 迁移对照表、OWASP/SafeWords 防注入与防硬编码密钥、Governance 保护与 SDF 最小权限规范',
+      role_scope: ['administrator'],
+      is_active: true,
+      is_builtin: true
+    }
+  ];
+
+  const DEFAULT_KB_SEEDS = [
+    { title: '应收账款催收与信用管控 SOP', category: 'FINANCE', file_id: '/SuiteScripts/AskNetSuite/kb/ar_collection_sop.md', summary: '逾期 1-30/31-60/60+ 天催收策略与坏账计提比例', role_scope: ['customrole_finance_mgr', 'customrole_sales_lead'] },
+    { title: '仓库发货与负库存排查 SOP', category: 'WAREHOUSE', file_id: '/SuiteScripts/AskNetSuite/kb/warehouse_fulfillment_sop.md', summary: '负库存处理、安全库存补货与 Transform 出库规范', role_scope: ['customrole_wh_sup'] },
+    { title: '月结关账检查清单', category: 'FINANCE', file_id: '/SuiteScripts/AskNetSuite/kb/month_end_close_checklist.md', summary: 'Journal Entry、未开票订单、银行对账与关账顺序', role_scope: ['customrole_finance_mgr'] },
+    ...OFFICIAL_PLAYBOOKS.map((p) => ({
+      title: p.title,
+      category: p.category,
+      file_id: p.file_id,
+      summary: p.summary,
+      role_scope: p.role_scope
+    }))
+  ];
+
   function listKbDocs(currentUser, { includeInactive = false } = {}) {
     const all = listAllRaw();
+    const existingFiles = new Set(all.map((d) => String(d.file_id || '')));
+    for (const pb of OFFICIAL_PLAYBOOKS) {
+      if (!existingFiles.has(pb.file_id)) {
+        all.push(Object.assign({}, pb));
+      }
+    }
     if (configService.isAdminUser(currentUser) && includeInactive) return all;
     return all.filter((d) => isVisibleToUser(d, currentUser));
   }
@@ -154,15 +196,15 @@ define(['N/record', 'N/search', 'N/file', 'N/log', './config_service'], (record,
   }
 
   function seedDefaultKbDocs() {
-    if (listAllRaw().length > 0) return 0;
+    const existingFiles = new Set(listAllRaw().map((d) => String(d.file_id || '')));
     const admin = { isAdmin: true, role: 3 };
-    const seeds = [
-      { title: '应收账款催收与信用管控 SOP', category: 'FINANCE', file_id: '/SuiteScripts/AskNetSuite/kb/ar_collection_sop.md', summary: '逾期 1-30/31-60/60+ 天催收策略与坏账计提比例', role_scope: ['customrole_finance_mgr', 'customrole_sales_lead'] },
-      { title: '仓库发货与负库存排查 SOP', category: 'WAREHOUSE', file_id: '/SuiteScripts/AskNetSuite/kb/warehouse_fulfillment_sop.md', summary: '负库存处理、安全库存补货与 Transform 出库规范', role_scope: ['customrole_wh_sup'] },
-      { title: '月结关账检查清单', category: 'FINANCE', file_id: '/SuiteScripts/AskNetSuite/kb/month_end_close_checklist.md', summary: 'Journal Entry、未开票订单、银行对账与关账顺序', role_scope: ['customrole_finance_mgr'] }
-    ];
-    for (const s of seeds) saveKbDoc(s, admin);
-    return seeds.length;
+    let inserted = 0;
+    for (const s of DEFAULT_KB_SEEDS) {
+      if (existingFiles.has(s.file_id)) continue;
+      saveKbDoc(s, admin);
+      inserted++;
+    }
+    return inserted;
   }
 
   return {

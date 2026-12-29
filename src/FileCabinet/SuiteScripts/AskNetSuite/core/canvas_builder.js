@@ -88,7 +88,29 @@ define([], () => {
     periodname: '会计期间',
     aging_bucket: '账龄区间',
     itemname: '商品',
-    itemid: '商品'
+    itemid: '商品',
+    acctnumber: '科目代码',
+    acctname: '科目名称',
+    actual_amount: '本期实际',
+    compare_amount: '对比基数',
+    budget_amount: '预算金额',
+    prior_amount: '上期金额',
+    variance_amount: '差异金额',
+    variance_pct: '差异%',
+    direction: '差异方向',
+    creditlimit: '信用额度',
+    total_exposure: '信用总敞口',
+    credit_utilization_pct: '额度使用率%',
+    over_limit_amount: '超额金额',
+    risk_level: '风险等级',
+    quantityonorder: '在途采购',
+    quantitybackordered: '缺货待交',
+    rate: '单价',
+    amount: '金额',
+    apiversion: 'API 版本',
+    upgrade_priority: '升级优先级',
+    scriptid: '脚本 ID',
+    scripttype: '脚本类型'
   };
 
   function readableLabel(key) {
@@ -101,10 +123,10 @@ define([], () => {
     const keys = Object.keys(rows[0]);
     const numericKeys = keys.filter((k) => rows.some((r) => typeof r[k] === 'number' && !isNaN(r[k])) && !/(^id$|_id$|^entity$|^item$|^subsidiary$|^location$|^currency$|^department$|^class$|^terms$)/i.test(k));
     const textKeys = keys.filter((k) => !numericKeys.includes(k));
-    const preferredLabels = ['tranid', 'companyname', 'entityname', 'customer', 'vendor', 'displayname', 'itemname', 'itemid', 'locationname', 'periodname', 'aging_bucket', 'name', 'title', 'type', 'status'];
+    const preferredLabels = ['tranid', 'companyname', 'entityname', 'customer', 'vendor', 'acctname', 'acctnumber', 'displayname', 'itemname', 'itemid', 'scriptid', 'locationname', 'periodname', 'aging_bucket', 'name', 'title', 'type', 'status'];
     const preferredLblKey = preferredLabels.map((p) => keys.find((k) => k.toLowerCase() === p)).find(Boolean);
     const lblKey = labelKey || preferredLblKey || textKeys.find((k) => !/(^id$|_id$)/i.test(k)) || textKeys[0] || keys[0];
-    const valKey = valueKey || numericKeys.find((k) => /amount|total|remaining|balance|qty|quantity|days/i.test(k)) || numericKeys[0];
+    const valKey = valueKey || numericKeys.find((k) => /variance|actual|exposure|utilization|over_limit|amount|total|remaining|balance|rate|qty|quantity|days/i.test(k)) || numericKeys[0];
     const lblText = readableLabel(lblKey);
     const valText = readableLabel(valKey);
 

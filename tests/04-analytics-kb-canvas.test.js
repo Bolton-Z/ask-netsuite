@@ -395,3 +395,145 @@ test('getArAging, getApAging, getPeriodCloseStatus, getPendingOrders, and listSa
   }
 });
 
+test('getFinancialVariance supports simulator mode, real NetSuite budget mode, and fallback to prior period with caveats', () => {
+  const { env, analytics } = setup();
+
+  // Simulator mode (latest months auto-detection when current calendar misses seeded 2026 rows)
+  const simVar = analytics.getFinancialVariance({ mode: 'prior_period' });
+  assert.equal(simVar.ok, true);
+  assert.ok(simVar.rowCount >= 1);
+  assert.ok(simVar.summary.caveats.some((c) => c.includes('未抵消汇总')));
+  assert.ok(simVar.summary.caveats.some((c) => c.includes('未关账')));
+
+  // Real NetSuite budget query returning empty falls back to prior period automatically
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  const queries = [];
+  env.modules['N/query'].runSuiteQL = ({ query }) => {
+    queries.push(query);
+    if (query.includes('FROM budget')) return { asMappedResults: () => [] };
+    if (query.includes('FROM accountingperiod')) return { asMappedResults: () => [{ periodname: 'Dec 2026' }] };
+    if (query.includes("2026-12-01")) {
+      return { asMappedResults: () => [{ account_id: 1, acctnumber: '4000', acctname: 'Product Revenue', accttype: 'Income', raw_amount: -120000 }] };
+    }
+    return { asMappedResults: () => [{ account_id: 1, acctnumber: '4000', acctname: 'Product Revenue', accttype: 'Income', raw_amount: -100000 }] };
+  };
+  try {
+    const fbVar = analytics.getFinancialVariance({ mode: 'budget', startDate: '2026-12-01', endDate: '2026-12-31' });
+    assert.equal(fbVar.ok, true);
+    assert.equal(fbVar.summary.mode, 'prior_period');
+    assert.equal(fbVar.summary.totalRevenueActual, 120000);
+    assert.equal(fbVar.summary.totalRevenueCompare, 100000);
+    assert.equal(fbVar.rows[0].direction, '有利');
+    assert.ok(fbVar.summary.caveats.some((c) => c.includes('预算表')));
+    assert.ok(queries.some((q) => q.includes('FROM budget')));
+
+    // Real NetSuite budget hit (Pattern A)
+    env.modules['N/query'].runSuiteQL = ({ query }) => {
+      if (query.includes('FROM budget')) {
+        return { asMappedResults: () => [{ account_id: 1, acctnumber: '4000', acctname: 'Product Revenue', accttype: 'Income', raw_amount: 150000 }] };
+      }
+      if (query.includes('FROM accountingperiod')) return { asMappedResults: () => [] };
+      return { asMappedResults: () => [{ account_id: 1, acctnumber: '4000', acctname: 'Product Revenue', accttype: 'Income', raw_amount: -120000 }] };
+    };
+    const budVar = analytics.getFinancialVariance({ mode: 'budget', startDate: '2026-12-01', endDate: '2026-12-31', subsidiaryId: '1' });
+    assert.equal(budVar.ok, true);
+    assert.equal(budVar.summary.mode, 'budget');
+    assert.equal(budVar.summary.totalRevenueActual, 120000);
+    assert.equal(budVar.summary.totalRevenueCompare, 150000);
+    assert.equal(budVar.rows[0].direction, '不利');
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+});
+
+test('getCreditExposure computes utilization, over-limit, credit hold, and supports onlyExceptions', () => {
+  const { env, analytics } = setup();
+  env.state.tables.customer.push({
+    id: 599,
+    entityid: 'CUST-999',
+    companyname: '高风险测试客户',
+    terms: 'Net 30',
+    creditlimit: 100000,
+    balance: 90000,
+    overduebalance: 50000,
+    unbilledorders: 30000,
+    oncredithold: 'F'
+  });
+  env.state.tables.customer.push({
+    id: 598,
+    entityid: 'CUST-998',
+    companyname: '冻结测试客户',
+    terms: 'Net 30',
+    creditlimit: 200000,
+    balance: 10000,
+    overduebalance: 0,
+    unbilledorders: 0,
+    oncredithold: 'T'
+  });
+
+  const all = analytics.getCreditExposure({});
+  assert.equal(all.ok, true);
+  assert.ok(all.summary.onHoldCount >= 1);
+  assert.ok(all.summary.overLimitCount >= 1);
+  const over = all.rows.find((r) => r.entityid === 'CUST-999');
+  assert.equal(over.total_exposure, 120000);
+  assert.equal(over.over_limit_amount, 20000);
+  assert.equal(over.credit_utilization_pct, 120);
+  assert.equal(over.risk_level, 'OVER_LIMIT');
+
+  const exc = analytics.getCreditExposure({ onlyExceptions: true });
+  assert.equal(exc.ok, true);
+  assert.ok(exc.rows.every((r) => r.risk_level !== 'NORMAL'));
+});
+
+test('getItemAvailability, getItemPurchasingHistory, and enhanced getPeriodCloseStatus work end-to-end', () => {
+  const { analytics } = setup();
+
+  const avail = analytics.getItemAvailability({ keyword: 'SKU-IOT-100' });
+  assert.equal(avail.ok, true);
+  assert.ok(avail.rowCount >= 1);
+  assert.ok(avail.summary.totalOnHand > 0);
+  assert.ok(avail.summary.openPoCount >= 1);
+  assert.equal(avail.rows[0].quantityonorder, 100);
+
+  const hist = analytics.getItemPurchasingHistory({ keyword: 'SKU-IOT-100' });
+  assert.equal(hist.ok, true);
+  assert.ok(hist.summary.poCount >= 1);
+  assert.ok(hist.summary.billCount >= 1);
+  assert.equal(hist.summary.minRate, 1520);
+  assert.equal(hist.summary.maxRate, 1530);
+  assert.ok(hist.summary.note.includes('VendBill'));
+
+  const pc = analytics.getPeriodCloseStatus({});
+  assert.equal(pc.ok, true);
+  assert.ok(pc.summary.unpostedTxnCount !== undefined);
+  assert.ok(pc.summary.eliminationEntryCount !== undefined);
+  assert.ok(pc.rows.some((r) => r.id && r.type));
+});
+
+test('kb_service seedDefaultKbDocs seeds incrementally and enforces role visibility on official playbooks', () => {
+  const { kb } = setup();
+  const admin = { id: 1, role: 3, roleId: 'administrator', isAdmin: true };
+  const financeUser = { id: 101, role: 1001, roleId: 'customrole_finance_mgr', isAdmin: false };
+  const whUser = { id: 103, role: 1003, roleId: 'customrole_wh_sup', isAdmin: false };
+
+  // Seed only the 3 legacy KB docs to simulate TD3134567 before upgrade
+  kb.saveKbDoc({ title: '应收账款催收与信用管控 SOP', category: 'FINANCE', file_id: '/SuiteScripts/AskNetSuite/kb/ar_collection_sop.md', summary: 'AR SOP', role_scope: ['customrole_finance_mgr'] }, admin);
+  kb.saveKbDoc({ title: '仓库发货与负库存排查 SOP', category: 'WAREHOUSE', file_id: '/SuiteScripts/AskNetSuite/kb/warehouse_fulfillment_sop.md', summary: 'WH SOP', role_scope: ['customrole_wh_sup'] }, admin);
+  kb.saveKbDoc({ title: '月结关账检查清单', category: 'FINANCE', file_id: '/SuiteScripts/AskNetSuite/kb/month_end_close_checklist.md', summary: 'Close SOP', role_scope: ['customrole_finance_mgr'] }, admin);
+
+  // Even before incremental seed, virtual built-in playbooks are discoverable with proper role scoping
+  assert.ok(kb.retrieveRelevantDocs('未抵消汇总 财务差异分析', financeUser).some((d) => d.title.includes('财务分析')));
+  assert.equal(kb.retrieveRelevantDocs('未抵消汇总 财务差异分析', whUser).some((d) => d.title.includes('财务分析')), false);
+  assert.ok(kb.retrieveRelevantDocs('OWASP nlapiLoadRecord 安全', admin).some((d) => d.title.includes('OWASP')));
+  assert.equal(kb.retrieveRelevantDocs('OWASP nlapiLoadRecord 安全', whUser).some((d) => d.title.includes('OWASP')), false);
+
+  // Incremental seed inserts only the 2 missing official playbooks; second run inserts 0
+  assert.equal(kb.seedDefaultKbDocs(), 2);
+  assert.equal(kb.seedDefaultKbDocs(), 0);
+});
+
+

@@ -1202,12 +1202,15 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
 
   function getPeriodCloseStatus({ maxRows } = {}) {
     const isSim = configService.isLocalSimulator();
+    const flags = getFeatureFlags();
     const limit = Math.min(50, Math.max(1, Number(maxRows || 20)));
     const errors = [];
     const usedSqls = [];
     let openPeriods = [];
     let pendingJournals = [];
     let pendingBillingOrders = [];
+    let unpostedTransactions = [];
+    let eliminationEntries = [];
 
     // 1. Open accounting periods
     try {
@@ -1249,8 +1252,33 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       errors.push(`billing_orders: ${e.message}`);
     }
 
+    // 4. Unposted transactions (Oracle netsuite-finance-analyst check)
+    try {
+      const uSql = isSim
+        ? `SELECT id, tranid, type, entityname, trandate, status, total, memo FROM transaction WHERE status = 'Pending Approval' ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`
+        : `SELECT id, tranid, type, BUILTIN.DF(entity) AS entityname, trandate, BUILTIN.DF(status) AS status, foreigntotal AS total, memo FROM transaction WHERE posting = 'F' AND void = 'F' AND type IN ('Journal', 'CustInvc', 'VendBill', 'CustCred', 'VendCred') ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`;
+      usedSqls.push(uSql);
+      unpostedTransactions = trySuiteQl(uSql);
+    } catch (e) {
+      errors.push(`unposted: ${e.message}`);
+    }
+
+    // 5. Elimination subsidiary activity (OneWorld real NetSuite)
+    if (flags.oneWorld && !isSim) {
+      try {
+        const elSql = `SELECT t.id, t.tranid, t.type, t.trandate, sub.name AS subsidiaryname, t.foreigntotal AS total, t.memo FROM transaction t INNER JOIN transactionline tl ON tl.transaction = t.id INNER JOIN subsidiary sub ON sub.id = tl.subsidiary WHERE sub.iselimination = 'T' AND tl.mainline = 'T' ORDER BY t.trandate DESC FETCH FIRST 10 ROWS ONLY`;
+        usedSqls.push(elSql);
+        eliminationEntries = trySuiteQl(elSql);
+      } catch (e) {
+        errors.push(`elimination: ${e.message}`);
+        eliminationEntries = [];
+      }
+    }
+
     const rows = [
       ...pendingJournals.map((j) => ({
+        id: j.id !== undefined ? String(j.id) : '',
+        type: 'Journal',
         category: '待审批日记账',
         tranid: j.tranid || `#${j.id}`,
         name: j.memo || 'Journal Entry',
@@ -1259,6 +1287,8 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         total: Number(j.total || 0) || 0
       })),
       ...pendingBillingOrders.map((o) => ({
+        id: o.id !== undefined ? String(o.id) : '',
+        type: o.type || 'SalesOrd',
         category: o.type === 'PurchOrd' ? '待收票采购单' : '待开票销售单',
         tranid: o.tranid || `#${o.id}`,
         name: o.entityname || o.memo || '',
@@ -1266,7 +1296,19 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         status: o.status || '',
         total: Number(o.total || 0) || 0
       })),
+      ...unpostedTransactions.map((u) => ({
+        id: u.id !== undefined ? String(u.id) : '',
+        type: u.type || '',
+        category: '未过账凭证',
+        tranid: u.tranid || `#${u.id}`,
+        name: u.entityname || u.memo || u.type || '',
+        trandate: u.trandate || '',
+        status: u.status || 'Unposted',
+        total: Number(u.total || 0) || 0
+      })),
       ...openPeriods.map((p) => ({
+        id: p.id !== undefined ? String(p.id) : '',
+        type: 'accountingperiod',
         category: '未关闭会计期间',
         tranid: p.periodname || String(p.id),
         name: `${p.startdate || ''} ~ ${p.enddate || ''}`.trim(),
@@ -1280,18 +1322,785 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       ok: true,
       matched: true,
       title: '月结关账检查',
-      purpose: '未关闭会计期间、待审批日记账及待开票/收票订单核查',
+      purpose: '未关闭会计期间、待审批日记账、未过账凭证、抵消分录及待开票/收票订单核查',
       summary: {
         openPeriodCount: openPeriods.length,
         pendingJournalCount: pendingJournals.length,
-        pendingBillingOrderCount: pendingBillingOrders.length
+        pendingBillingOrderCount: pendingBillingOrders.length,
+        unpostedTxnCount: unpostedTransactions.length,
+        eliminationEntryCount: eliminationEntries.length
       },
       openPeriods,
       pendingJournals,
       pendingBillingOrders,
+      unpostedTransactions,
+      eliminationEntries,
       rows,
       rowCount: rows.length,
       sql: usedSqls.join(' ; '),
+      lookupErrors: errors.length ? errors : undefined
+    };
+  }
+
+  function isIsoDate(str) {
+    return typeof str === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(str.trim());
+  }
+
+  function formatUtcIsoDate(dateObj) {
+    const y = dateObj.getUTCFullYear();
+    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function resolveVarianceDates(startDate, endDate, priorStartDate, priorEndDate) {
+    const now = new Date();
+    const todayIso = formatUtcIsoDate(now);
+    const curMonthStart = formatUtcIsoDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+    const start = isIsoDate(startDate) ? startDate.trim() : curMonthStart;
+    const end = isIsoDate(endDate) ? endDate.trim() : todayIso;
+
+    let priorStart = isIsoDate(priorStartDate) ? priorStartDate.trim() : '';
+    let priorEnd = isIsoDate(priorEndDate) ? priorEndDate.trim() : '';
+    if (!priorStart || !priorEnd) {
+      const parts = start.split('-').map(Number);
+      const prevStartDt = new Date(Date.UTC(parts[0], parts[1] - 2, 1));
+      const prevEndDt = new Date(Date.UTC(parts[0], parts[1] - 1, 0));
+      priorStart = formatUtcIsoDate(prevStartDt);
+      priorEnd = formatUtcIsoDate(prevEndDt);
+    }
+    return { start, end, priorStart, priorEnd };
+  }
+
+  function round2(n) {
+    return Math.round((Number(n || 0) || 0) * 100) / 100;
+  }
+
+  function getFinancialVariance({ mode, startDate, endDate, priorStartDate, priorEndDate, subsidiaryId, maxRows } = {}) {
+    const isSim = configService.isLocalSimulator();
+    const flags = getFeatureFlags();
+    const limit = Math.min(100, Math.max(1, Number(maxRows || 50)));
+    const fetchLimit = Math.min(200, Math.max(limit, 100));
+    const reqMode = String(mode || 'prior_period').toLowerCase() === 'budget' ? 'budget' : 'prior_period';
+    const subNum = parseNumericId(subsidiaryId);
+    let { start, end, priorStart, priorEnd } = resolveVarianceDates(startDate, endDate, priorStartDate, priorEndDate);
+    const errors = [];
+    const usedSqls = [];
+    let effectiveMode = reqMode;
+    let budgetFallbackUsed = false;
+    let isPreliminary = false;
+    let rows = [];
+
+    const buildRow = (acctNum, acctName, acctType, actualRaw, compareRaw, isBudgetCompare) => {
+      const isRevenue = /^(Income|OthIncome)$/i.test(String(acctType || ''));
+      const actual = round2(isRevenue ? -Number(actualRaw || 0) : Number(actualRaw || 0));
+      const rawCmp = Number(compareRaw || 0);
+      const compare = round2(
+        isBudgetCompare
+          ? (isRevenue ? (rawCmp < 0 ? -rawCmp : rawCmp) : rawCmp)
+          : (isRevenue ? -rawCmp : rawCmp)
+      );
+      const varianceAmount = round2(actual - compare);
+      const variancePct = compare !== 0 ? Math.round((varianceAmount / Math.abs(compare)) * 1000) / 10 : null;
+      let direction = '持平';
+      if (varianceAmount !== 0) {
+        direction = isRevenue
+          ? (varianceAmount > 0 ? '有利' : '不利')
+          : (varianceAmount < 0 ? '有利' : '不利');
+      }
+      return {
+        acctnumber: String(acctNum || ''),
+        acctname: String(acctName || acctNum || ''),
+        accttype: String(acctType || ''),
+        actual_amount: actual,
+        compare_amount: compare,
+        variance_amount: varianceAmount,
+        variance_pct: variancePct,
+        direction
+      };
+    };
+
+    if (isSim) {
+      const simSql = 'SELECT * FROM transaction FETCH FIRST 200 ROWS ONLY';
+      usedSqls.push(simSql);
+      let allTxns = [];
+      try {
+        allTxns = trySuiteQl(simSql);
+      } catch (e) {
+        return { ok: false, error: e.message || String(e), sql: simSql, rowCount: 0, rows: [] };
+      }
+      if (!isNaN(subNum)) {
+        allTxns = allTxns.filter((t) => Number(t.subsidiary) === subNum);
+      }
+      const inWindow = (t, s, e) => {
+        const dt = String(t.trandate || '').slice(0, 10);
+        return dt >= s && dt <= e;
+      };
+      let curTxns = allTxns.filter((t) => inWindow(t, start, end) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')));
+      let prevTxns = allTxns.filter((t) => inWindow(t, priorStart, priorEnd) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')));
+
+      // When default calendar window misses seeded 2026 dataset dates, compare the latest 2 periods in data
+      if (curTxns.length === 0 && !isIsoDate(startDate) && !isIsoDate(endDate)) {
+        const months = Array.from(new Set(
+          allTxns
+            .filter((t) => /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')) && /^\d{4}-\d{2}/.test(String(t.trandate || '')))
+            .map((t) => String(t.trandate).slice(0, 7))
+        )).sort();
+        if (months.length >= 1) {
+          const curMonth = months[months.length - 1];
+          const prevMonth = months.length >= 2 ? months[months.length - 2] : '';
+          start = `${curMonth}-01`;
+          end = `${curMonth}-31`;
+          curTxns = allTxns.filter((t) => String(t.trandate || '').startsWith(curMonth) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')));
+          if (prevMonth) {
+            priorStart = `${prevMonth}-01`;
+            priorEnd = `${prevMonth}-31`;
+            prevTxns = allTxns.filter((t) => String(t.trandate || '').startsWith(prevMonth) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')));
+          }
+        }
+      }
+
+      if (reqMode === 'budget') {
+        effectiveMode = 'prior_period';
+        budgetFallbackUsed = true;
+      }
+
+      const sumByType = (list, typeCode) => list
+        .filter((t) => String(t.type || '').toLowerCase() === typeCode.toLowerCase())
+        .reduce((s, t) => s + (Number(t.total || 0) || 0), 0);
+
+      rows = [
+        buildRow('4000', '主营业务收入 (CustInvc)', 'Income', -sumByType(curTxns, 'CustInvc'), -sumByType(prevTxns, 'CustInvc'), false),
+        buildRow('5000', '采购与营业成本 (VendBill)', 'COGS', sumByType(curTxns, 'VendBill'), sumByType(prevTxns, 'VendBill'), false),
+        buildRow('6000', '期间费用与调整 (Journal)', 'Expense', sumByType(curTxns, 'Journal'), sumByType(prevTxns, 'Journal'), false)
+      ].filter((r) => r.actual_amount !== 0 || r.compare_amount !== 0);
+
+      try {
+        const openCheck = trySuiteQl("SELECT periodname FROM accountingperiod WHERE closed = 'F' FETCH FIRST 5 ROWS ONLY");
+        isPreliminary = openCheck.length > 0;
+      } catch (_) {
+        isPreliminary = false;
+      }
+    } else {
+      const queryPeriodActuals = (s, e, label) => {
+        const subFilterJoin = !isNaN(subNum)
+          ? `AND tl.subsidiary = ${subNum}`
+          : (flags.oneWorld ? "AND (sub.iselimination = 'F' OR sub.iselimination IS NULL)" : '');
+        const subFilterPlain = !isNaN(subNum) ? `AND tl.subsidiary = ${subNum}` : '';
+        const sql1 = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(tl.netamount) AS raw_amount FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction INNER JOIN account a ON a.id = tl.account${flags.oneWorld && isNaN(subNum) ? ' LEFT JOIN subsidiary sub ON sub.id = tl.subsidiary' : ''} WHERE t.posting = 'T' AND t.void = 'F' AND a.accttype IN ('Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense') AND t.trandate >= TO_DATE('${s}', 'YYYY-MM-DD') AND t.trandate <= TO_DATE('${e}', 'YYYY-MM-DD') ${subFilterJoin} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+        const sql2 = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(tl.netamount) AS raw_amount FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction INNER JOIN account a ON a.id = tl.account WHERE t.posting = 'T' AND a.accttype IN ('Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense') AND t.trandate >= TO_DATE('${s}', 'YYYY-MM-DD') AND t.trandate <= TO_DATE('${e}', 'YYYY-MM-DD') ${subFilterPlain} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+        try {
+          usedSqls.push(sql1);
+          return trySuiteQl(sql1);
+        } catch (e1) {
+          errors.push(`${label}_t1: ${e1.message}`);
+          try {
+            usedSqls.push(sql2);
+            return trySuiteQl(sql2);
+          } catch (e2) {
+            errors.push(`${label}_t2: ${e2.message}`);
+            return [];
+          }
+        }
+      };
+
+      const curRows = queryPeriodActuals(start, end, 'actual');
+      let cmpRows = [];
+      let isBudgetCompare = false;
+
+      if (reqMode === 'budget') {
+        const subBudget = !isNaN(subNum) ? `AND b.subsidiary = ${subNum}` : '';
+        const bSql = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(b.amount) AS raw_amount FROM budget b INNER JOIN account a ON a.id = b.account INNER JOIN accountingperiod ap ON ap.id = b.period WHERE a.accttype IN ('Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense') AND ap.startdate >= TO_DATE('${start}', 'YYYY-MM-DD') AND ap.enddate <= TO_DATE('${end}', 'YYYY-MM-DD') ${subBudget} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+        try {
+          usedSqls.push(bSql);
+          cmpRows = trySuiteQl(bSql);
+          if (cmpRows.length > 0) {
+            isBudgetCompare = true;
+          } else {
+            budgetFallbackUsed = true;
+            effectiveMode = 'prior_period';
+            cmpRows = queryPeriodActuals(priorStart, priorEnd, 'prior_fallback');
+          }
+        } catch (eb) {
+          errors.push(`budget: ${eb.message}`);
+          budgetFallbackUsed = true;
+          effectiveMode = 'prior_period';
+          cmpRows = queryPeriodActuals(priorStart, priorEnd, 'prior_fallback');
+        }
+      } else {
+        cmpRows = queryPeriodActuals(priorStart, priorEnd, 'prior');
+      }
+
+      // Open-period check (non-fatal)
+      try {
+        const opSql = `SELECT periodname FROM accountingperiod WHERE closed = 'F' AND isquarter = 'F' AND isyear = 'F' AND startdate <= TO_DATE('${end}', 'YYYY-MM-DD') AND enddate >= TO_DATE('${start}', 'YYYY-MM-DD') FETCH FIRST 5 ROWS ONLY`;
+        usedSqls.push(opSql);
+        const openHits = trySuiteQl(opSql);
+        isPreliminary = openHits.length > 0;
+      } catch (_) {
+        isPreliminary = false;
+      }
+
+      const acctMap = new Map();
+      const upsert = (r, isActual) => {
+        const key = String(r.account_id || r.acctnumber || r.acctname || '');
+        if (!key) return;
+        if (!acctMap.has(key)) {
+          acctMap.set(key, {
+            acctnumber: r.acctnumber || '',
+            acctname: r.acctname || r.acctnumber || key,
+            accttype: r.accttype || '',
+            actualRaw: 0,
+            compareRaw: 0
+          });
+        }
+        const entry = acctMap.get(key);
+        if (isActual) entry.actualRaw += Number(r.raw_amount || 0) || 0;
+        else entry.compareRaw += Number(r.raw_amount || 0) || 0;
+      };
+      for (const r of curRows) upsert(r, true);
+      for (const r of cmpRows) upsert(r, false);
+
+      rows = Array.from(acctMap.values()).map((a) => buildRow(a.acctnumber, a.acctname, a.accttype, a.actualRaw, a.compareRaw, isBudgetCompare));
+    }
+
+    rows.sort((a, b) => Math.abs(b.variance_amount) - Math.abs(a.variance_amount));
+
+    let totalRevenueActual = 0;
+    let totalRevenueCompare = 0;
+    let totalExpenseActual = 0;
+    let totalExpenseCompare = 0;
+    for (const r of rows) {
+      if (/^(Income|OthIncome)$/i.test(r.accttype)) {
+        totalRevenueActual += r.actual_amount;
+        totalRevenueCompare += r.compare_amount;
+      } else {
+        totalExpenseActual += r.actual_amount;
+        totalExpenseCompare += r.compare_amount;
+      }
+    }
+    totalRevenueActual = round2(totalRevenueActual);
+    totalRevenueCompare = round2(totalRevenueCompare);
+    totalExpenseActual = round2(totalExpenseActual);
+    totalExpenseCompare = round2(totalExpenseCompare);
+    const netIncomeActual = round2(totalRevenueActual - totalExpenseActual);
+    const netIncomeCompare = round2(totalRevenueCompare - totalExpenseCompare);
+
+    rows = rows.slice(0, limit);
+
+    const caveats = [];
+    const scopeLabel = !isNaN(subNum)
+      ? `Subsidiary #${subNum}`
+      : (flags.oneWorld ? '未抵消汇总 (Pre-Elimination Aggregate)' : '单一公司');
+    if (flags.oneWorld && isNaN(subNum)) {
+      caveats.push('多子公司未指定 Subsidiary，金额为未抵消汇总 (Pre-Elimination Aggregate)，不可直接等同于合并报表。');
+    }
+    if (isPreliminary) {
+      caveats.push('包含未关账会计期间，数据为初步值 (Preliminary — Open Period)。');
+    }
+    if (budgetFallbackUsed) {
+      caveats.push('当前账号未配置所选期间的预算表（Budget），已自动切换为上期实际对比（Actuals vs Prior Period）。');
+    }
+
+    return {
+      ok: true,
+      matched: rows.length > 0,
+      title: effectiveMode === 'budget' ? '财务差异分析（实际 vs 预算）' : '财务差异分析（实际 vs 上期）',
+      purpose: `${start} ~ ${end} ${effectiveMode === 'budget' ? '实际 vs 预算' : `对比 ${priorStart} ~ ${priorEnd}`}`,
+      summary: {
+        mode: effectiveMode,
+        startDate: start,
+        endDate: end,
+        priorStartDate: priorStart,
+        priorEndDate: priorEnd,
+        scopeLabel,
+        isPreliminary,
+        totalRevenueActual,
+        totalRevenueCompare,
+        totalExpenseActual,
+        totalExpenseCompare,
+        netIncomeActual,
+        netIncomeCompare,
+        accountCount: rows.length,
+        caveats
+      },
+      rows,
+      rowCount: rows.length,
+      sql: usedSqls.join(' ; '),
+      lookupErrors: errors.length ? errors : undefined
+    };
+  }
+
+  function getCreditExposure({ customerKeyword, onlyExceptions, maxRows } = {}) {
+    const isSim = configService.isLocalSimulator();
+    const limit = Math.min(100, Math.max(1, Number(maxRows || 50)));
+    const fetchLimit = Math.min(200, Math.max(limit, 100));
+    const candidates = extractSearchCandidates(customerKeyword);
+    const errors = [];
+    let rawRows = [];
+    let usedSql = '';
+
+    if (isSim) {
+      const w = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['companyname', 'entityid'])}` : '';
+      usedSql = `SELECT id, entityid, companyname, terms, creditlimit, balance, overduebalance, unbilledorders, oncredithold, status FROM customer ${w} ORDER BY overduebalance DESC, balance DESC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+      try {
+        rawRows = trySuiteQl(usedSql);
+      } catch (e) {
+        return { ok: false, error: e.message || String(e), sql: usedSql, rowCount: 0, rows: [] };
+      }
+    } else {
+      const w = candidates.length
+        ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['companyname', 'altname', 'entityid'])}`
+        : "WHERE isinactive = 'F'";
+      const sql1 = `SELECT id, entityid, companyname, altname, creditlimit, balancesearch AS balance, overduebalancesearch AS overduebalance, unbilledorderssearch AS unbilledorders, oncredithold, BUILTIN.DF(terms) AS terms, BUILTIN.DF(currency) AS currency FROM customer ${w} ORDER BY balancesearch DESC, id DESC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+      const sql2 = `SELECT id, entityid, companyname, altname, creditlimit, balancesearch AS balance, overduebalancesearch AS overduebalance FROM customer ${w} ORDER BY balancesearch DESC, id DESC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+      try {
+        usedSql = sql1;
+        rawRows = trySuiteQl(sql1);
+      } catch (e1) {
+        errors.push(`tier1_sql: ${e1.message}`);
+        try {
+          usedSql = sql2;
+          rawRows = trySuiteQl(sql2);
+        } catch (e2) {
+          errors.push(`tier2_sql: ${e2.message}`);
+          try {
+            const filters = [['isinactive', 'is', 'F']];
+            if (candidates.length) filters.push('AND', [['companyname', 'contains', candidates[0]], 'OR', ['entityid', 'contains', candidates[0]]]);
+            usedSql = 'N/search(customer)';
+            rawRows = runSearchFallback('customer', filters, ['entityid', 'companyname', 'creditlimit', 'balance', 'overduebalance', 'unbilledorders', 'oncredithold'], fetchLimit);
+          } catch (e3) {
+            errors.push(`tier3_search: ${e3.message}`);
+            return { ok: false, error: errors.join(' | '), sql: usedSql, rowCount: 0, rows: [] };
+          }
+        }
+      }
+    }
+
+    const severityRank = { HOLD: 0, OVER_LIMIT: 1, HIGH_UTIL: 2, OVERDUE: 3, NORMAL: 4 };
+    let rows = rawRows.map((r) => {
+      const creditlimit = round2(r.creditlimit || 0);
+      const balance = round2(r.balance || 0);
+      const overduebalance = round2(r.overduebalance || 0);
+      const unbilledorders = round2(r.unbilledorders || 0);
+      const totalExposure = round2(balance + unbilledorders);
+      const utilPct = creditlimit > 0 ? Math.round((totalExposure / creditlimit) * 1000) / 10 : null;
+      const overLimitAmount = creditlimit > 0 ? Math.max(0, round2(totalExposure - creditlimit)) : 0;
+      const onCreditHold = /^(T|ON|YES|TRUE|1)$/i.test(String(r.oncredithold || ''));
+      let riskLevel = 'NORMAL';
+      if (onCreditHold) riskLevel = 'HOLD';
+      else if (overLimitAmount > 0) riskLevel = 'OVER_LIMIT';
+      else if (utilPct !== null && utilPct >= 80) riskLevel = 'HIGH_UTIL';
+      else if (overduebalance > 0) riskLevel = 'OVERDUE';
+      return {
+        id: r.id !== undefined ? String(r.id) : '',
+        recordtype: 'customer',
+        entityid: r.entityid || '',
+        companyname: r.companyname || r.altname || r.entityid || '',
+        terms: r.terms || '',
+        currency: r.currency || '',
+        creditlimit,
+        balance,
+        overduebalance,
+        unbilledorders,
+        total_exposure: totalExposure,
+        credit_utilization_pct: utilPct,
+        over_limit_amount: overLimitAmount,
+        on_credit_hold: onCreditHold,
+        risk_level: riskLevel
+      };
+    });
+
+    if (onlyExceptions === true) {
+      rows = rows.filter((r) => r.risk_level !== 'NORMAL');
+    }
+
+    rows.sort((a, b) => (severityRank[a.risk_level] - severityRank[b.risk_level])
+      || (b.over_limit_amount - a.over_limit_amount)
+      || (b.overduebalance - a.overduebalance)
+      || (b.total_exposure - a.total_exposure));
+    rows = rows.slice(0, limit);
+
+    const onHoldCount = rows.filter((r) => r.risk_level === 'HOLD').length;
+    const overLimitCount = rows.filter((r) => r.risk_level === 'OVER_LIMIT').length;
+    const highUtilCount = rows.filter((r) => r.risk_level === 'HIGH_UTIL').length;
+    const overdueCustomerCount = rows.filter((r) => r.overduebalance > 0).length;
+    const totalExposure = round2(rows.reduce((s, r) => s + r.total_exposure, 0));
+    const totalOverdueBalance = round2(rows.reduce((s, r) => s + r.overduebalance, 0));
+    const totalOverLimitAmount = round2(rows.reduce((s, r) => s + r.over_limit_amount, 0));
+
+    return {
+      ok: true,
+      matched: rows.length > 0,
+      title: '客户信用敞口与超额风险分析',
+      purpose: onlyExceptions ? '异常信用敞口与冻结客户排查 (RB-FIN-027)' : '客户信用额度使用率与风险评估 (RB-FIN-027)',
+      summary: {
+        customerCount: rows.length,
+        onHoldCount,
+        overLimitCount,
+        highUtilCount,
+        overdueCustomerCount,
+        totalExposure,
+        totalOverdueBalance,
+        totalOverLimitAmount
+      },
+      rows,
+      rowCount: rows.length,
+      sql: usedSql,
+      lookupErrors: errors.length ? errors : undefined
+    };
+  }
+
+  function getItemAvailability({ keyword, itemId, locationId, maxRows } = {}) {
+    const isSim = configService.isLocalSimulator();
+    const limit = Math.min(100, Math.max(1, Number(maxRows || 50)));
+    const itemNum = parseNumericId(itemId);
+    const locNum = parseNumericId(locationId);
+    const candidates = extractSearchCandidates(keyword);
+    const errors = [];
+    const usedSqls = [];
+    let rows = [];
+    let incomingPurchaseOrders = [];
+
+    if (isSim) {
+      const conds = [];
+      if (!isNaN(itemNum)) conds.push(`item = ${itemNum}`);
+      if (!isNaN(locNum)) conds.push(`location = ${locNum}`);
+      if (candidates.length) conds.push(buildLikeOrClause(candidates, ['itemid', 'itemname', 'locationname']));
+      const w = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+      const ibSql = `SELECT id, item, itemid, itemname, location, locationname, quantityonhand, quantityavailable, quantitycommitted, status FROM inventorybalance ${w} ORDER BY itemid ASC FETCH FIRST ${limit} ROWS ONLY`;
+      usedSqls.push(ibSql);
+      let ibRows = [];
+      let itemRows = [];
+      let poTxns = [];
+      try {
+        ibRows = trySuiteQl(ibSql);
+        itemRows = trySuiteQl('SELECT id, itemid, displayname, itemtype, reorderpoint FROM item FETCH FIRST 100 ROWS ONLY');
+        poTxns = trySuiteQl("SELECT * FROM transaction WHERE type = 'PurchOrd' FETCH FIRST 100 ROWS ONLY");
+      } catch (e) {
+        return { ok: false, error: e.message || String(e), sql: ibSql, rowCount: 0, rows: [] };
+      }
+      const itemMap = new Map();
+      for (const it of itemRows) itemMap.set(String(it.id), it);
+
+      const onOrderByItem = new Map();
+      const targetItemIds = new Set(ibRows.map((r) => String(r.item)));
+      for (const po of poTxns) {
+        if (!/pending\s*receipt|partially\s*received|pending\s*bill/i.test(String(po.status || ''))) continue;
+        for (const ln of (po.items || [])) {
+          const idKey = String(ln.item);
+          if (targetItemIds.size > 0 && !targetItemIds.has(idKey)) continue;
+          const qty = Math.abs(Number(ln.quantity || 0) || 0);
+          onOrderByItem.set(idKey, (onOrderByItem.get(idKey) || 0) + qty);
+          incomingPurchaseOrders.push({
+            id: String(po.id),
+            tranid: po.tranid || '',
+            vendor: po.entityname || '',
+            trandate: po.trandate || '',
+            status: po.status || '',
+            item: ln.item,
+            itemname: ln.itemname || (itemMap.get(idKey) && itemMap.get(idKey).displayname) || '',
+            qty_ordered: qty,
+            qty_received: 0
+          });
+        }
+      }
+
+      rows = ibRows.map((r) => {
+        const meta = itemMap.get(String(r.item)) || {};
+        const qoh = Number(r.quantityonhand || 0) || 0;
+        const qav = Number(r.quantityavailable ?? qoh) || 0;
+        return {
+          id: String(r.item || r.id || ''),
+          recordtype: 'item',
+          itemid: r.itemid || meta.itemid || '',
+          itemname: r.itemname || meta.displayname || '',
+          itemtype: meta.itemtype || 'InvtPart',
+          location: r.location,
+          locationname: r.locationname || String(r.location || ''),
+          quantityonhand: qoh,
+          quantityavailable: qav,
+          quantitycommitted: Number(r.quantitycommitted || 0) || 0,
+          quantityonorder: onOrderByItem.get(String(r.item)) || 0,
+          quantitybackordered: qav < 0 ? Math.abs(qav) : 0,
+          reorderpoint: meta.reorderpoint !== undefined ? Number(meta.reorderpoint) : null
+        };
+      });
+    } else {
+      const conds = ["i.isinactive = 'F'"];
+      if (!isNaN(itemNum)) conds.push(`i.id = ${itemNum}`);
+      if (!isNaN(locNum)) conds.push(`ail.location = ${locNum}`);
+      if (candidates.length) conds.push(buildLikeOrClause(candidates, ['i.itemid', 'i.displayname']));
+      const sql1 = `SELECT i.id, i.itemid, i.displayname AS itemname, i.itemtype, ail.location, BUILTIN.DF(ail.location) AS locationname, ail.quantityonhand, ail.quantityavailable, ail.quantitycommitted, ail.quantityonorder, ail.quantitybackordered, ail.reorderpoint FROM AggregateItemLocation ail INNER JOIN item i ON i.id = ail.item WHERE ${conds.join(' AND ')} ORDER BY i.itemid ASC, ail.location ASC FETCH FIRST ${limit} ROWS ONLY`;
+
+      const ibConds = ["i.isinactive = 'F'"];
+      if (!isNaN(itemNum)) ibConds.push(`i.id = ${itemNum}`);
+      if (!isNaN(locNum)) ibConds.push(`ib.location = ${locNum}`);
+      if (candidates.length) ibConds.push(buildLikeOrClause(candidates, ['i.itemid', 'i.displayname']));
+      const sql2 = `SELECT i.id, i.itemid, i.displayname AS itemname, i.itemtype, ib.location, BUILTIN.DF(ib.location) AS locationname, ib.quantityonhand, ib.quantityavailable FROM inventorybalance ib INNER JOIN item i ON i.id = ib.item WHERE ${ibConds.join(' AND ')} ORDER BY i.itemid ASC, ib.location ASC FETCH FIRST ${limit} ROWS ONLY`;
+
+      try {
+        usedSqls.push(sql1);
+        rows = trySuiteQl(sql1).map((r) => ({
+          id: String(r.id || ''),
+          recordtype: 'item',
+          itemid: r.itemid || '',
+          itemname: r.itemname || r.itemid || '',
+          itemtype: r.itemtype || '',
+          location: r.location,
+          locationname: r.locationname || String(r.location || ''),
+          quantityonhand: Number(r.quantityonhand || 0) || 0,
+          quantityavailable: Number(r.quantityavailable || 0) || 0,
+          quantitycommitted: Number(r.quantitycommitted || 0) || 0,
+          quantityonorder: Number(r.quantityonorder || 0) || 0,
+          quantitybackordered: Number(r.quantitybackordered || 0) || 0,
+          reorderpoint: r.reorderpoint !== undefined && r.reorderpoint !== null ? Number(r.reorderpoint) : null
+        }));
+      } catch (e1) {
+        errors.push(`tier1_ail: ${e1.message}`);
+        try {
+          usedSqls.push(sql2);
+          rows = trySuiteQl(sql2).map((r) => ({
+            id: String(r.id || ''),
+            recordtype: 'item',
+            itemid: r.itemid || '',
+            itemname: r.itemname || r.itemid || '',
+            itemtype: r.itemtype || '',
+            location: r.location,
+            locationname: r.locationname || String(r.location || ''),
+            quantityonhand: Number(r.quantityonhand || 0) || 0,
+            quantityavailable: Number(r.quantityavailable || 0) || 0,
+            quantitycommitted: 0,
+            quantityonorder: 0,
+            quantitybackordered: 0,
+            reorderpoint: null
+          }));
+        } catch (e2) {
+          errors.push(`tier2_ib: ${e2.message}`);
+          try {
+            usedSqls.push('N/search(item)');
+            const rawItems = runSearchFallback('item', [['isinactive', 'is', 'F']], ['itemid', 'displayname', 'itemtype', 'quantityonhand', 'quantityavailable', 'quantityonorder', 'quantitybackordered', 'reorderpoint'], Math.max(limit, 80));
+            let filtered = rawItems;
+            if (!isNaN(itemNum)) filtered = filtered.filter((r) => String(r.id) === String(itemNum));
+            else if (candidates.length) filtered = filtered.filter((r) => candidates.some((c) => `${r.itemid} ${r.displayname}`.toLowerCase().includes(c.toLowerCase())));
+            rows = filtered.slice(0, limit).map((r) => ({
+              id: String(r.id || ''),
+              recordtype: 'item',
+              itemid: r.itemid || '',
+              itemname: r.displayname || r.itemid || '',
+              itemtype: r.itemtype || '',
+              location: '',
+              locationname: '全仓汇总',
+              quantityonhand: Number(r.quantityonhand || 0) || 0,
+              quantityavailable: Number(r.quantityavailable || 0) || 0,
+              quantitycommitted: 0,
+              quantityonorder: Number(r.quantityonorder || 0) || 0,
+              quantitybackordered: Number(r.quantitybackordered || 0) || 0,
+              reorderpoint: r.reorderpoint !== undefined && r.reorderpoint !== null && r.reorderpoint !== '' ? Number(r.reorderpoint) : null
+            }));
+          } catch (e3) {
+            errors.push(`tier3_search: ${e3.message}`);
+            return { ok: false, error: errors.join(' | '), sql: usedSqls.join(' ; '), rowCount: 0, rows: [] };
+          }
+        }
+      }
+
+      const uniqueIds = Array.from(new Set(rows.map((r) => parseNumericId(r.id)).filter((n) => !isNaN(n)))).slice(0, 10);
+      if (uniqueIds.length > 0) {
+        const poSql = `SELECT t.id, t.tranid, BUILTIN.DF(t.entity) AS vendor, t.trandate, BUILTIN.DF(t.status) AS status, tl.item, BUILTIN.DF(tl.item) AS itemname, ABS(tl.quantity) AS qty_ordered, ABS(tl.quantityshiprecv) AS qty_received FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction WHERE t.type = 'PurchOrd' AND t.status IN ('B', 'D', 'E') AND tl.mainline = 'F' AND tl.item IN (${uniqueIds.join(',')}) ORDER BY t.trandate ASC FETCH FIRST 20 ROWS ONLY`;
+        try {
+          usedSqls.push(poSql);
+          incomingPurchaseOrders = trySuiteQl(poSql);
+        } catch (epo) {
+          errors.push(`open_po: ${epo.message}`);
+          incomingPurchaseOrders = [];
+        }
+      }
+    }
+
+    const skuSet = new Set(rows.map((r) => r.itemid || r.id));
+    return {
+      ok: true,
+      matched: rows.length > 0,
+      title: '商品分仓可用库存与在途查询',
+      purpose: '分仓在手/可用/已占用/在途采购库存快照 (RB-OPS-005)',
+      summary: {
+        skuCount: skuSet.size,
+        locationRowCount: rows.length,
+        totalOnHand: round2(rows.reduce((s, r) => s + r.quantityonhand, 0)),
+        totalAvailable: round2(rows.reduce((s, r) => s + r.quantityavailable, 0)),
+        totalCommitted: round2(rows.reduce((s, r) => s + r.quantitycommitted, 0)),
+        totalOnOrder: round2(rows.reduce((s, r) => s + r.quantityonorder, 0)),
+        totalBackordered: round2(rows.reduce((s, r) => s + r.quantitybackordered, 0)),
+        openPoCount: incomingPurchaseOrders.length
+      },
+      incomingPurchaseOrders,
+      rows,
+      rowCount: rows.length,
+      sql: usedSqls.join(' ; '),
+      lookupErrors: errors.length ? errors : undefined
+    };
+  }
+
+  function getItemPurchasingHistory({ keyword, itemId, maxRows } = {}) {
+    const isSim = configService.isLocalSimulator();
+    const limit = Math.min(100, Math.max(1, Number(maxRows || 40)));
+    const itemNum = parseNumericId(itemId);
+    const candidates = extractSearchCandidates(keyword);
+    const errors = [];
+    let rows = [];
+    let usedSql = '';
+
+    if (isSim) {
+      usedSql = "SELECT * FROM transaction WHERE type IN ('PurchOrd', 'VendBill') ORDER BY trandate DESC FETCH FIRST 100 ROWS ONLY";
+      let txns = [];
+      let itemRows = [];
+      try {
+        txns = trySuiteQl(usedSql);
+        itemRows = trySuiteQl('SELECT id, itemid, displayname FROM item FETCH FIRST 100 ROWS ONLY');
+      } catch (e) {
+        return { ok: false, error: e.message || String(e), sql: usedSql, rowCount: 0, rows: [] };
+      }
+      const itemMap = new Map();
+      for (const it of itemRows) itemMap.set(String(it.id), it);
+      const expanded = [];
+      for (const tx of txns) {
+        if (tx.type !== 'PurchOrd' && tx.type !== 'VendBill') continue;
+        for (const ln of (tx.items || [])) {
+          const itMeta = itemMap.get(String(ln.item)) || {};
+          const row = {
+            id: String(tx.id),
+            tranid: tx.tranid || '',
+            type: tx.type || '',
+            vendor: tx.entityname || '',
+            trandate: tx.trandate || '',
+            status: tx.status || '',
+            item_id: String(ln.item || ''),
+            itemid: itMeta.itemid || '',
+            itemname: ln.itemname || itMeta.displayname || '',
+            quantity: Math.abs(Number(ln.quantity || 0) || 0),
+            rate: Number(ln.rate || 0) || 0,
+            amount: Math.abs(Number(ln.amount || 0) || 0)
+          };
+          const idMatch = isNaN(itemNum) || String(ln.item) === String(itemNum);
+          const kwMatch = !candidates.length || candidates.some((c) => `${row.itemid} ${row.itemname} ${row.vendor} ${row.tranid} ${tx.memo || ''}`.toLowerCase().includes(c.toLowerCase()));
+          if (idMatch && kwMatch) expanded.push(row);
+        }
+      }
+      expanded.sort((a, b) => String(b.trandate || '').localeCompare(String(a.trandate || '')));
+      rows = expanded.slice(0, limit);
+    } else {
+      const extraConds = [];
+      if (!isNaN(itemNum)) extraConds.push(`i.id = ${itemNum}`);
+      if (candidates.length) extraConds.push(buildLikeOrClause(candidates, ['i.itemid', 'i.displayname', 't.tranid', 't.memo']));
+      const extraSql = extraConds.length ? ` AND ${extraConds.join(' AND ')}` : '';
+      const sql1 = `SELECT t.id, t.tranid, t.type, BUILTIN.DF(t.entity) AS vendor, t.trandate, BUILTIN.DF(t.status) AS status, i.id AS item_id, i.itemid, i.displayname AS itemname, ABS(tl.quantity) AS quantity, tl.rate, ABS(tl.foreignamount) AS amount FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction INNER JOIN item i ON i.id = tl.item WHERE t.type IN ('PurchOrd', 'VendBill') AND tl.mainline = 'F' AND tl.item IS NOT NULL${extraSql} ORDER BY t.trandate DESC, t.id DESC FETCH FIRST ${limit} ROWS ONLY`;
+      const sql2 = `SELECT t.id, t.tranid, t.type, BUILTIN.DF(t.entity) AS vendor, t.trandate, BUILTIN.DF(t.status) AS status, i.id AS item_id, i.itemid, i.displayname AS itemname, ABS(tl.quantity) AS quantity, tl.rate, ABS(tl.netamount) AS amount FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction INNER JOIN item i ON i.id = tl.item WHERE t.type IN ('PurchOrd', 'VendBill') AND tl.mainline = 'F' AND tl.item IS NOT NULL${extraSql} ORDER BY t.trandate DESC, t.id DESC FETCH FIRST ${limit} ROWS ONLY`;
+      try {
+        usedSql = sql1;
+        rows = trySuiteQl(sql1);
+      } catch (e1) {
+        errors.push(`tier1_sql: ${e1.message}`);
+        try {
+          usedSql = sql2;
+          rows = trySuiteQl(sql2);
+        } catch (e2) {
+          errors.push(`tier2_sql: ${e2.message}`);
+          try {
+            usedSql = 'N/search(purchaseorder)';
+            rows = runSearchFallback('purchaseorder', [['mainline', 'is', 'T']], ['tranid', 'entity', 'trandate', 'status', 'total', 'memo'], limit)
+              .map((r) => ({
+                id: String(r.id || ''),
+                tranid: r.tranid || '',
+                type: 'PurchOrd',
+                vendor: r.entity || '',
+                trandate: r.trandate || '',
+                status: r.status || '',
+                item_id: '',
+                itemid: '',
+                itemname: r.memo || '',
+                quantity: 0,
+                rate: 0,
+                amount: Math.abs(Number(r.total || 0) || 0)
+              }));
+          } catch (e3) {
+            errors.push(`tier3_search: ${e3.message}`);
+            return { ok: false, error: errors.join(' | '), sql: usedSql, rowCount: 0, rows: [] };
+          }
+        }
+      }
+      rows = rows.map((r) => Object.assign({}, r, {
+        quantity: Math.abs(Number(r.quantity || 0) || 0),
+        rate: Number(r.rate || 0) || 0,
+        amount: Math.abs(Number(r.amount || 0) || 0)
+      }));
+    }
+
+    const byVendor = new Map();
+    let poCount = 0;
+    let billCount = 0;
+    let openPoCount = 0;
+    const positiveRates = [];
+    for (const r of rows) {
+      if (r.type === 'PurchOrd') {
+        poCount++;
+        if (!/closed|fully\s*billed|cancelled/i.test(String(r.status || ''))) openPoCount++;
+      } else if (r.type === 'VendBill') {
+        billCount++;
+      }
+      if (r.rate > 0) positiveRates.push(r.rate);
+      const vKey = r.vendor || '未指定供应商';
+      if (!byVendor.has(vKey)) {
+        byVendor.set(vKey, {
+          vendor: vKey,
+          lineCount: 0,
+          latestDate: '',
+          latestRate: 0,
+          minRate: null,
+          maxRate: null,
+          totalQty: 0,
+          totalAmount: 0
+        });
+      }
+      const v = byVendor.get(vKey);
+      v.lineCount++;
+      v.totalQty += r.quantity;
+      v.totalAmount = round2(v.totalAmount + r.amount);
+      if (r.trandate && r.trandate >= v.latestDate) {
+        v.latestDate = r.trandate;
+        if (r.rate > 0) v.latestRate = r.rate;
+      }
+      if (r.rate > 0) {
+        v.minRate = v.minRate === null ? r.rate : Math.min(v.minRate, r.rate);
+        v.maxRate = v.maxRate === null ? r.rate : Math.max(v.maxRate, r.rate);
+      }
+    }
+
+    const vendors = Array.from(byVendor.values()).sort((a, b) => String(b.latestDate).localeCompare(String(a.latestDate)));
+    const latestRate = rows.find((r) => r.rate > 0)?.rate ?? null;
+    const minRate = positiveRates.length ? Math.min(...positiveRates) : null;
+    const maxRate = positiveRates.length ? Math.max(...positiveRates) : null;
+
+    return {
+      ok: true,
+      matched: rows.length > 0,
+      title: '商品采购历史与供应商比价',
+      purpose: '采购订单与供应商账单历史单价及供应商对比 (RB-OPS-016 / RB-OPS-012)',
+      summary: {
+        recordCount: rows.length,
+        poCount,
+        billCount,
+        openPoCount,
+        vendorCount: vendors.length,
+        latestRate,
+        minRate,
+        maxRate,
+        vendors,
+        note: '注：供应商账单（VendBill）单价仅反映开票价格，不等同于已付款确认（per Oracle RB-OPS-016）。'
+      },
+      rows,
+      rowCount: rows.length,
+      sql: usedSql,
       lookupErrors: errors.length ? errors : undefined
     };
   }
@@ -1485,6 +2294,10 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     getArAging,
     getApAging,
     getPeriodCloseStatus,
+    getFinancialVariance,
+    getCreditExposure,
+    getItemAvailability,
+    getItemPurchasingHistory,
     getPendingOrders,
     getOrderFulfillmentStatus,
     searchRecords,

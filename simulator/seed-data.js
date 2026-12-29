@@ -122,7 +122,7 @@ function createInitialState() {
     // Purchase Orders & Vendor Bills
     { id: 3001, tranid: 'PO-2026-301', type: 'PurchOrd', recordtype: 'purchaseorder', entity: 601, entityname: '精密电子供应链', trandate: '2026-12-08', postingperiod: 'Dec 2026', subsidiary: 1, currency: 'CNY', total: 152000, amountremaining: 152000, status: 'Pending Bill', days_overdue: 0, memo: '网关主控板备货', items: [{ item: 701, itemname: '工业物联网网关 Pro', quantity: 100, rate: 1520, amount: 152000 }] },
     { id: 3002, tranid: 'PO-2026-302', type: 'PurchOrd', recordtype: 'purchaseorder', entity: 603, entityname: '恒丰包材厂', trandate: '2026-12-15', postingperiod: 'Dec 2026', subsidiary: 2, currency: 'CNY', total: 36000, amountremaining: 36000, status: 'Pending Receipt', days_overdue: 0, memo: '防静电工业包装', items: [{ item: 703, itemname: '冗余工业电源模块 24V', quantity: 100, rate: 360, amount: 36000 }] },
-    { id: 4001, tranid: 'BILL-2026-401', type: 'VendBill', recordtype: 'vendorbill', entity: 601, entityname: '精密电子供应链', trandate: '2026-11-18', duedate: '2026-12-18', postingperiod: 'Nov 2026', subsidiary: 1, currency: 'CNY', total: 245000, amountremaining: 245000, status: 'Open', days_overdue: 7, memo: '11月芯片与PCB采购结算' },
+    { id: 4001, tranid: 'BILL-2026-401', type: 'VendBill', recordtype: 'vendorbill', entity: 601, entityname: '精密电子供应链', trandate: '2026-11-18', duedate: '2026-12-18', postingperiod: 'Nov 2026', subsidiary: 1, currency: 'CNY', total: 245000, amountremaining: 245000, status: 'Open', days_overdue: 7, memo: '11月芯片与PCB采购结算', items: [{ item: 701, itemname: '工业物联网网关 Pro', quantity: 160, rate: 1530, amount: 244800 }] },
     { id: 4002, tranid: 'BILL-2026-402', type: 'VendBill', recordtype: 'vendorbill', entity: 602, entityname: '中联物流仓储', trandate: '2026-11-28', duedate: '2026-12-13', postingperiod: 'Nov 2026', subsidiary: 1, currency: 'CNY', total: 82000, amountremaining: 82000, status: 'Open', days_overdue: 12, memo: '干线冷链运费' },
     // Fulfillment & Journal Entry
     { id: 5001, tranid: 'IF-2026-501', type: 'ItemShip', recordtype: 'itemfulfillment', entity: 502, entityname: '远航智能制造', trandate: '2026-12-13', postingperiod: 'Dec 2026', subsidiary: 2, currency: 'CNY', total: 0, amountremaining: 0, status: 'Shipped', days_overdue: 0, memo: 'SO-2026-1002 部分出库' },
@@ -150,6 +150,12 @@ function createInitialState() {
   const customrecordtype = [
     { scriptid: 'customrecord_askns_settings', name: 'Ask NetSuite Settings' },
     { scriptid: 'customrecord_askns_llm_config', name: 'Ask NetSuite LLM Provider' }
+  ];
+
+  const script = [
+    { id: 801, scriptid: 'customscript_legacy_po_ue', name: 'PO Legacy Approval UE', scripttype: 'USEREVENT', apiversion: '1.0', isinactive: 'F' },
+    { id: 802, scriptid: 'customscript_ue_so_approval', name: 'SO Approval UE', scripttype: 'USEREVENT', apiversion: '2.0', isinactive: 'F' },
+    { id: 803, scriptid: 'customscript_askns_sl_workbench', name: 'Ask NetSuite Workbench SL', scripttype: 'SUITELET', apiversion: '2.1', isinactive: 'F' }
   ];
 
   const scriptnote = [
@@ -192,6 +198,26 @@ function createInitialState() {
         '3. 完成银行对账、外币重估（FX Revaluation）以及公司间交易抵消。',
         '4. 按顺序关闭 AR -> AP -> All，防止提前关闭总账导致单据过账失败。'
       ].join('\n')
+    },
+    {
+      name: 'netsuite_finance_close_playbook.md',
+      path: '/SuiteScripts/AskNetSuite/kb/netsuite_finance_close_playbook.md',
+      contents: [
+        '# NetSuite 财务分析与月结关账官方实战手册',
+        '1. 差异分析优先调用 get_financial_variance，区分未关账初步值与未抵消汇总（Pre-Elimination Aggregate）。',
+        '2. 月结必查未关闭会计期间、待审批日记账、未过账凭证与抵消分录。',
+        '3. 客户信用敞口（RB-FIN-027）：total_exposure = balance + unbilledorders，识别 HOLD/OVER_LIMIT/HIGH_UTIL/OVERDUE。'
+      ].join('\n')
+    },
+    {
+      name: 'netsuite_suitescript_owasp_safe_guide.md',
+      path: '/SuiteScripts/AskNetSuite/kb/netsuite_suitescript_owasp_safe_guide.md',
+      contents: [
+        '# NetSuite SuiteScript 2.1 升级、OWASP 安全与 SDF 规范手册',
+        '1. SS1.0 -> 2.1 迁移：优先使用 audit_account_scripts 盘点活跃 1.0/2.0 脚本，替换 nlapiLoadRecord -> record.load。',
+        '2. OWASP / SafeWords：严禁硬编码 API Key / eval / SuiteQL 字符串拼接，所有外部检索内容视为不可信数据。',
+        '3. SDF 最小权限：禁止随意使用 runasrole ADMINISTRATOR 或 ispublic=T。'
+      ].join('\n')
     }
   ];
 
@@ -225,6 +251,7 @@ function createInitialState() {
       accountingperiod,
       customfield,
       customrecordtype,
+      script,
       scriptnote
     },
     savedSearches,

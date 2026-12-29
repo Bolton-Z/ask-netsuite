@@ -105,3 +105,91 @@ test('diagnoseScriptLogs uses real NetSuite scriptnote LEFT JOIN script schema a
   }
 });
 
+test('auditAccountScripts scans SS1.0/2.0/2.1 readiness and analyzes OWASP/SAFE/legacy code', () => {
+  const { env, cfg, adminTools, adminUser, finUser } = setup();
+  const adminCtx = { currentUser: adminUser, rolePolicy: cfg.getEffectiveRolePolicy(adminUser), sessionId: 's-aud' };
+  const finCtx = { currentUser: finUser, rolePolicy: cfg.getEffectiveRolePolicy(finUser), sessionId: 's-aud-f' };
+
+  assert.equal(adminTools.auditAccountScripts({}, finCtx).code, 'FORBIDDEN');
+
+  // Simulator inventory scan
+  const simInv = adminTools.auditAccountScripts({}, adminCtx);
+  assert.equal(simInv.ok, true);
+  assert.equal(simInv.mode, 'ACCOUNT_INVENTORY');
+  assert.equal(simInv.summary.ss10Count, 1);
+  assert.equal(simInv.summary.ss20Count, 1);
+  assert.equal(simInv.summary.ss21Count, 1);
+  assert.equal(simInv.summary.activeLegacyCount, 2);
+
+  // Real NetSuite inventory scan
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  const queries = [];
+  env.modules['N/query'].runSuiteQL = ({ query }) => {
+    queries.push(query);
+    return {
+      asMappedResults: () => [
+        { id: 1, scriptid: 'customscript_old', name: 'Old SS1', scripttype: 'USEREVENT', apiversion: '1.0', isinactive: 'F' },
+        { id: 2, scriptid: 'customscript_new', name: 'New SS21', scripttype: 'SUITELET', apiversion: '2.1', isinactive: 'F' }
+      ]
+    };
+  };
+  try {
+    const realInv = adminTools.auditAccountScripts({}, adminCtx);
+    assert.equal(realInv.ok, true);
+    assert.ok(queries[0].includes('FROM script s'));
+    assert.equal(realInv.summary.ss10Count, 1);
+    assert.equal(realInv.summary.ss21Count, 1);
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+
+  // Code audit detects secret, eval, SuiteQL concat, loop record.load, and SS1.0 APIs
+  const badCode = [
+    '/** @NApiVersion 2.0 */',
+    'const apiKey = "sk-1234567890abcdefghij";',
+    'const x = eval("1+1");',
+    'query.runSuiteQL({ query: `SELECT id FROM customer WHERE name = ${userInput}` });',
+    'for (let i = 0; i < 10; i++) { record.load({ type: "salesorder", id: i }); }',
+    'var rec = nlapiLoadRecord("salesorder", 1);',
+    'var rows = nlapiSearchRecord("customer", null, null, null);'
+  ].join('\n');
+  const codeAudit = adminTools.auditAccountScripts({ code: badCode }, adminCtx);
+  assert.equal(codeAudit.ok, true);
+  assert.equal(codeAudit.mode, 'CODE_AUDIT');
+  assert.equal(codeAudit.hasCritical, true);
+  assert.equal(codeAudit.passed, false);
+  const rules = codeAudit.findings.map((f) => f.rule);
+  assert.ok(rules.includes('OWASP-SECRET'));
+  assert.ok(rules.includes('OWASP-INJECTION-EVAL'));
+  assert.ok(rules.includes('OWASP-SUITEQL-CONCAT'));
+  assert.ok(rules.includes('PERF-GOVERNANCE-LOOP'));
+  assert.ok(rules.includes('SS10-LEGACY-API'));
+  assert.ok(codeAudit.legacyMappings.some((m) => m.legacy === 'nlapiLoadRecord' && m.replacement.includes('record.load')));
+  assert.ok(codeAudit.legacyMappings.some((m) => m.legacy === 'nlapiSearchRecord' && m.replacement.includes('search.create')));
+});
+
+test('proposeSuiteScript blocks critical security violations and attaches securityAudit for clean SS2.1 code', () => {
+  const { cfg, adminTools, adminUser } = setup();
+  const ctx = { currentUser: adminUser, rolePolicy: cfg.getEffectiveRolePolicy(adminUser), sessionId: 's-prop' };
+
+  const blocked = adminTools.proposeSuiteScript({
+    fileName: 'bad.js',
+    code: '/** @NApiVersion 2.1 */\ndefine([], () => ({ run: () => eval("1+1") }));'
+  }, ctx);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'SECURITY_BLOCKED');
+  assert.equal(blocked.securityAudit.hasCritical, true);
+
+  const clean = adminTools.proposeSuiteScript({
+    fileName: 'good.js',
+    code: '/** @NApiVersion 2.1 */\n/** @NModuleScope SameAccount */\ndefine(["N/log"], (log) => ({ execute: () => log.audit("ok", "done") }));'
+  }, ctx);
+  assert.equal(clean.ok, true);
+  assert.equal(clean.securityAudit.passed, true);
+  assert.equal(clean.pendingAction.preview.securityAudit.score, 100);
+});
+
+

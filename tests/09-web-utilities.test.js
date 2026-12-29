@@ -94,3 +94,21 @@ test('validate-sdf confirms zero external CDN URLs in web/', () => {
   const res = validateSdfProject(rootDir);
   assert.equal(res.ok, true, res.errors.join('; '));
 });
+
+test('askns-app.js renders traceable relative NetSuite links in Canvas tables without external URLs', () => {
+  const fs = require('node:fs');
+  const appJs = fs.readFileSync(path.join(webDir, 'askns-app.js'), 'utf8');
+  assert.ok(appJs.includes('function resolveCanvasRowLink('));
+  assert.ok(appJs.includes('/app/accounting/transactions/salesord.nl'));
+  assert.ok(appJs.includes('/app/accounting/transactions/custinvc.nl'));
+  assert.ok(appJs.includes('/app/common/entity/custjob.nl'));
+  assert.ok(appJs.includes('/app/common/item/item.nl'));
+  assert.ok(appJs.includes('/app/common/scripting/script.nl'));
+  assert.ok(appJs.includes('class="ns-row-link"'));
+  const start = appJs.indexOf('function resolveCanvasRowLink(');
+  const end = appJs.indexOf('let tableHtml =', start);
+  const helperBody = appJs.slice(start, end);
+  assert.ok(helperBody.length > 100);
+  assert.equal(/https?:\/\//i.test(helperBody), false, 'resolveCanvasRowLink must use relative paths only (no http(s) URLs)');
+});
+

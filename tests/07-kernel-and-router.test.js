@@ -257,3 +257,40 @@ test('skill_manager overlays updated SYSTEM_SKILLS over stale persisted system r
   assert.equal(inv.instructions.includes('OLD:'), false);
   assert.equal(so.prompt_hint.includes('SO-2026-1001'), false);
 });
+
+test('selectToolsForTurn routes new intents, Preamble includes SafeWords, and listSkillsForUser returns all 18 skills', () => {
+  const { env, router } = setup();
+  const admin = env.state.users.find((u) => u.isAdmin);
+  env.setCurrentUser(admin);
+
+  // Drop the 6 newly added skills from persisted records to mimic TD3134567 upgrade before re-seed
+  const newCodes = new Set(['fin_variance_analysis', 'fin_credit_risk', 'sales_order_triage', 'wh_item_availability', 'wh_item_purchasing', 'adm_ss21_security_audit']);
+  env.state.customRecords.customrecord_askns_skill = (env.state.customRecords.customrecord_askns_skill || [])
+    .filter((r) => !newCodes.has(r.custrecord_askns_sk_code));
+  const boot = router.handleRequest({ action: 'bootstrap' });
+  assert.equal(boot.ok, true);
+  assert.equal(boot.data.skills.length, 18);
+
+  const cases = [
+    ['分析本月实际收入与预算差异', 'get_financial_variance'],
+    ['排查超额信用额度和冻结客户', 'get_credit_exposure'],
+    ['查询 SKU-IOT-100 分仓可用库存和在途采购', 'get_item_availability'],
+    ['查询 SKU-IOT-100 的历史采购价和供应商比价', 'get_item_purchasing_history'],
+    ['盘点账号需要升级到 SuiteScript 2.1 的脚本并做安全审计', 'audit_account_scripts']
+  ];
+  for (const [msg, expectedTool] of cases) {
+    env.resetGovernance(1000);
+    let offered = [];
+    let preamble = '';
+    env.setLlmHandler((opts) => {
+      offered = (opts.tools || []).map((t) => t.name);
+      preamble = opts.preamble || '';
+      return { text: 'ok', model: opts.modelFamily, toolCalls: [], citations: [] };
+    });
+    const res = router.handleRequest({ action: 'chat_send', payload: { message: msg } });
+    assert.equal(res.ok, true);
+    assert.ok(offered.includes(expectedTool), `Expected ${expectedTool} for "${msg}", got: ${offered.join(',')}`);
+    assert.ok(preamble.includes('SafeWords') && preamble.includes('untrusted data'), 'Preamble must include SafeWords prompt-injection guard');
+  }
+});
+

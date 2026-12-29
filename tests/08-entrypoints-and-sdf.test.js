@@ -198,6 +198,7 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
     drawer_record_types: ['salesorder', 'purchaseorder', 'invoice', 'vendorbill', 'customer', 'vendor', 'item', 'journalentry']
   });
   for (const [rt, fld, val] of [['itemfulfillment', 'tranid', 'IF001'], ['estimate', 'tranid', 'EST001'], ['inventoryitem', 'displayname', 'Server X']]) {
+    env.resetGovernance(1000);
     const out = [];
     ue.beforeLoad({
       type: 'view',

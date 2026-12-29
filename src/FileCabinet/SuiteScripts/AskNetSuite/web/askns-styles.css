@@ -1871,4 +1871,8 @@ body.mode-drawer .ns-canvas-pane .ns-table tbody tr:hover {
   .ns-ch-grid { stroke: #E5DFDA !important; }
   .ns-ch-hole { fill: #FFFFFF !important; }
   .ns-canvas-body { overflow: visible !important; }
+  .ns-row-link { color: #161513 !important; text-decoration: none; }
 }
+
+.ns-row-link { color: #6CC4EA; text-decoration: none; font-weight: 500; }
+.ns-row-link:hover { color: #9ADDF8; text-decoration: underline; }

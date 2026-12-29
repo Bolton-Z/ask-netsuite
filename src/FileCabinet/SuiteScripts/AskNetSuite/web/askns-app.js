@@ -836,6 +836,61 @@
     const charts = Array.isArray(c.charts) ? c.charts : [];
     const tbl = c.table;
 
+    function resolveCanvasRowLink(row, colKey) {
+      if (!row || typeof row !== 'object') return '';
+      const k = String(colKey || '').toLowerCase();
+      if (!['tranid', 'companyname', 'customer', 'vendor', 'itemid', 'itemname', 'scriptid'].includes(k)) return '';
+      const isPosInt = (v) => v !== undefined && v !== null && /^\d+$/.test(String(v).trim()) && Number(v) > 0;
+      const itemId = isPosInt(row.item_id) ? String(row.item_id).trim() : (isPosInt(row.id) ? String(row.id).trim() : '');
+      const rowId = isPosInt(row.id) ? String(row.id).trim() : '';
+      const rt = String(row.type || row.recordtype || '').toLowerCase();
+      const txnMap = {
+        salesord: '/app/accounting/transactions/salesord.nl',
+        salesorder: '/app/accounting/transactions/salesord.nl',
+        custinvc: '/app/accounting/transactions/custinvc.nl',
+        invoice: '/app/accounting/transactions/custinvc.nl',
+        vendbill: '/app/accounting/transactions/vendbill.nl',
+        vendorbill: '/app/accounting/transactions/vendbill.nl',
+        purchord: '/app/accounting/transactions/purchord.nl',
+        purchaseorder: '/app/accounting/transactions/purchord.nl',
+        itemship: '/app/accounting/transactions/itemship.nl',
+        itemfulfillment: '/app/accounting/transactions/itemship.nl',
+        journal: '/app/accounting/transactions/journal.nl',
+        journalentry: '/app/accounting/transactions/journal.nl',
+        custcred: '/app/accounting/transactions/credmemo.nl',
+        creditmemo: '/app/accounting/transactions/credmemo.nl',
+        custpymt: '/app/accounting/transactions/custpymt.nl',
+        customerpayment: '/app/accounting/transactions/custpymt.nl'
+      };
+      if (k === 'tranid' && rowId) {
+        if (txnMap[rt]) return `${txnMap[rt]}?id=${encodeURIComponent(rowId)}`;
+        const tv = String(row.tranid || '').toUpperCase();
+        if (tv.startsWith('SO') || tv.includes('SALESORD')) return `/app/accounting/transactions/salesord.nl?id=${encodeURIComponent(rowId)}`;
+        if (tv.startsWith('INV') || (row.aging_bucket !== undefined && row.customer !== undefined)) return `/app/accounting/transactions/custinvc.nl?id=${encodeURIComponent(rowId)}`;
+        if (tv.startsWith('BILL') || (row.aging_bucket !== undefined && row.vendor !== undefined)) return `/app/accounting/transactions/vendbill.nl?id=${encodeURIComponent(rowId)}`;
+        if (tv.startsWith('PO')) return `/app/accounting/transactions/purchord.nl?id=${encodeURIComponent(rowId)}`;
+        if (tv.startsWith('IF')) return `/app/accounting/transactions/itemship.nl?id=${encodeURIComponent(rowId)}`;
+        if (tv.startsWith('JE')) return `/app/accounting/transactions/journal.nl?id=${encodeURIComponent(rowId)}`;
+      }
+      if ((k === 'companyname' || k === 'customer') && rowId) {
+        if (rt === 'vendor') return `/app/common/entity/vendor.nl?id=${encodeURIComponent(rowId)}`;
+        if (rt === 'customer' || k === 'customer' || row.creditlimit !== undefined || row.total_exposure !== undefined) {
+          if (rt === 'custinvc' || rt === 'salesord' || row.aging_bucket !== undefined) return '';
+          return `/app/common/entity/custjob.nl?id=${encodeURIComponent(rowId)}`;
+        }
+      }
+      if (k === 'vendor' && rowId && rt === 'vendor') {
+        return `/app/common/entity/vendor.nl?id=${encodeURIComponent(rowId)}`;
+      }
+      if ((k === 'itemid' || k === 'itemname') && itemId && (rt === 'item' || row.item_id !== undefined || row.quantityonhand !== undefined)) {
+        return `/app/common/item/item.nl?id=${encodeURIComponent(itemId)}`;
+      }
+      if (k === 'scriptid' && rowId && (rt === 'script' || row.apiversion !== undefined)) {
+        return `/app/common/scripting/script.nl?id=${encodeURIComponent(rowId)}`;
+      }
+      return '';
+    }
+
     let tableHtml = '';
     if (tbl && Array.isArray(tbl.columns) && Array.isArray(tbl.rows)) {
       const rows = tbl.rows.slice();
@@ -854,7 +909,14 @@
           return `<th class="sortable" data-action="sort-canvas" data-key="${esc(col.key)}">${esc(col.label || col.key)}${arrow}</th>`;
         }).join('') +
         `</tr></thead><tbody>` +
-        rows.map((r) => `<tr>${tbl.columns.map((col) => `<td>${esc(r[col.key] == null ? '' : r[col.key])}</td>`).join('')}</tr>`).join('') +
+        rows.map((r) => `<tr>${tbl.columns.map((col) => {
+          const rawVal = r[col.key] == null ? '' : r[col.key];
+          const text = String(rawVal);
+          const href = text ? resolveCanvasRowLink(r, col.key) : '';
+          return href
+            ? `<td><a class="ns-row-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a></td>`
+            : `<td>${esc(text)}</td>`;
+        }).join('')}</tr>`).join('') +
         `</tbody></table></div>`;
     }
 
