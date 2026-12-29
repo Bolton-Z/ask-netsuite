@@ -47,6 +47,8 @@
     sessionSearch: '',
     sending: false,
     sidebarOpen: false,
+    sidebarTab: 'history', // 'history' | 'skills' (used in drawer mode)
+    skillCatFilter: 'ALL',
     // Canvas state
     canvasOpen: false,
     activeCanvasMsgId: null,
@@ -509,6 +511,7 @@
 
   // --- Rendering ---
   function renderSidebar() {
+    const isDrawer = BOOT.mode === 'drawer';
     const pinned = state.sessions.filter((s) => s.is_pinned);
     const others = state.sessions.filter((s) => !s.is_pinned);
     const renderSess = (s) => {
@@ -522,7 +525,17 @@
       </div>`;
     };
 
-    const skillsHtml = state.skills.map((sk) => `
+    const categories = ['ALL'];
+    for (const sk of state.skills) {
+      const cat = String(sk.category || 'CUSTOM').toUpperCase();
+      if (!categories.includes(cat)) categories.push(cat);
+    }
+    const activeCat = categories.includes(state.skillCatFilter) ? state.skillCatFilter : 'ALL';
+    const filteredSkills = isDrawer && activeCat !== 'ALL'
+      ? state.skills.filter((sk) => String(sk.category || 'CUSTOM').toUpperCase() === activeCat)
+      : state.skills;
+
+    const skillsHtml = filteredSkills.map((sk) => `
       <div class="ns-skill-item" data-action="use-skill" data-code="${esc(sk.skill_code)}" data-hint="${esc(sk.prompt_hint || sk.name)}">
         <div class="ns-skill-item-top">
           <span>${esc(sk.name)}</span>
@@ -534,24 +547,42 @@
     const activeProv = state.providers.find((p) => p.id === state.selectedProviderId) || state.providers[0];
     const aiRem = state.quota.aiUnitsRemaining !== undefined && state.quota.aiUnitsRemaining !== null ? state.quota.aiUnitsRemaining : '—';
 
+    const showHistory = !isDrawer || state.sidebarTab !== 'skills';
+    const showSkills = !isDrawer || state.sidebarTab === 'skills';
+
+    const drawerTabsHtml = isDrawer
+      ? `<div class="ns-sidebar-tabs">
+          <button type="button" class="ns-sidebar-tab${showHistory ? ' active' : ''}" data-action="set-sidebar-tab" data-tab="history">💬 ${t('历史对话', 'History')}</button>
+          <button type="button" class="ns-sidebar-tab${showSkills ? ' active' : ''}" data-action="set-sidebar-tab" data-tab="skills">✦ ${t('技能库', 'Skills')} (${state.skills.length})</button>
+        </div>`
+      : '';
+
+    const skillFiltersHtml = isDrawer && showSkills
+      ? `<div class="ns-skill-filters">${categories.map((cat) => `<button type="button" class="ns-skill-filter${activeCat === cat ? ' active' : ''}" data-action="set-skill-cat" data-cat="${esc(cat)}">${esc(cat === 'ALL' ? t('全部', 'All') : cat)}</button>`).join('')}</div>`
+      : '';
+
     return `<aside class="ns-sidebar${state.sidebarOpen ? ' open' : ''}">
       <div class="ns-brand">
         <div class="ns-brand-left">
           <span class="ns-logo">A</span>
           <span class="ns-brand-name">Ask NetSuite</span>
         </div>
-        <span class="ns-env-pill">${esc(state.isLocalSimulator ? 'SIM' : state.envType)}</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="ns-env-pill">${esc(state.isLocalSimulator ? 'SIM' : state.envType)}</span>
+          ${isDrawer ? `<button type="button" class="ns-icon-btn" data-action="close-sidebar" title="${t('关闭侧栏', 'Close')}">✕</button>` : ''}
+        </div>
       </div>
-      <div class="ns-sidebar-actions">
+      ${drawerTabsHtml}
+      ${showHistory ? `<div class="ns-sidebar-actions">
         <button type="button" class="ns-btn-new" data-action="new-chat">+ ${t('新建对话', 'New Chat')}</button>
         <input type="text" class="ns-search" id="ns-sess-search" placeholder="${t('搜索历史对话…', 'Search chats…')}" value="${esc(state.sessionSearch)}" />
-      </div>
+      </div>` : skillFiltersHtml}
       <div class="ns-sidebar-scroll">
-        ${pinned.length ? `<div class="ns-nav-section">${t('置顶会话', 'Pinned')}</div>${pinned.map(renderSess).join('')}` : ''}
+        ${showHistory ? `${pinned.length ? `<div class="ns-nav-section">${t('置顶会话', 'Pinned')}</div>${pinned.map(renderSess).join('')}` : ''}
         <div class="ns-nav-section">${t('最近对话', 'Conversations')}</div>
-        ${others.length ? others.map(renderSess).join('') : `<div style="font-size:11.5px;color:var(--muted);padding:4px 8px;">${t('暂无历史记录', 'No conversations yet')}</div>`}
-        <div class="ns-nav-section">${t('角色预设 Skills', 'Role Skills')} (${state.skills.length})</div>
-        ${skillsHtml}
+        ${others.length ? others.map(renderSess).join('') : `<div style="font-size:11.5px;color:var(--muted);padding:4px 8px;">${t('暂无历史记录', 'No conversations yet')}</div>`}` : ''}
+        ${showSkills ? `<div class="ns-nav-section">${t('角色预设 Skills', 'Role Skills')} (${filteredSkills.length})</div>
+        ${skillsHtml || `<div style="font-size:11.5px;color:var(--muted);padding:4px 8px;">${t('暂无匹配技能', 'No skills')}</div>`}` : ''}
       </div>
       <div class="ns-sidebar-foot">
         <div class="ns-foot-btns">
@@ -1281,13 +1312,13 @@
     const topbarHtml = isDrawer
       ? `<header class="ns-topbar">
           <div class="ns-topbar-left">
-            <button type="button" class="ns-oracle-icon-btn" data-action="toggle-sidebar" title="${t('历史对话与技能', 'History & Skills')}">${ICONS.history}</button>
+            <button type="button" class="ns-oracle-icon-btn${state.sidebarOpen && state.sidebarTab === 'history' ? ' active' : ''}" data-action="toggle-sidebar-tab" data-tab="history" title="${t('历史对话', 'Chat History')}">${ICONS.history}</button>
             <button type="button" class="ns-oracle-icon-btn" data-action="new-chat" title="${t('新聊天', 'New Chat')}">${ICONS.newChat}</button>
             <span class="ns-topbar-title">${esc(state.activeSession ? state.activeSession.title : t('新聊天', 'New Chat'))}</span>
           </div>
           <div class="ns-topbar-right">
             ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost${hasCanvas ? ' active' : ''}" style="flex:0;" data-action="toggle-canvas" title="${t('展开/收起画布', 'Toggle Canvas')}">📊</button>` : ''}
-            <button type="button" class="ns-oracle-icon-btn" data-action="toggle-sidebar" title="${t('技能列表', 'Skills')}">${ICONS.menu}</button>
+            <button type="button" class="ns-oracle-icon-btn${state.sidebarOpen && state.sidebarTab === 'skills' ? ' active' : ''}" data-action="toggle-sidebar-tab" data-tab="skills" title="${t('预设技能库', 'Role Skills')}">${ICONS.menu}</button>
             <button type="button" class="ns-oracle-icon-btn" data-action="expand-workbench" title="${t('展开完整工作台', 'Expand to Workbench')}">${ICONS.expand}</button>
             <button type="button" class="ns-oracle-icon-btn" data-action="close-drawer" title="${t('收起抽屉', 'Close Drawer')}">${ICONS.collapse}</button>
           </div>
@@ -1363,6 +1394,7 @@
 
     root.innerHTML = `<div class="${shellClass}"${shellStyle ? ` style="${shellStyle}"` : ''}>
       ${renderSidebar()}
+      ${isDrawer && state.sidebarOpen ? '<div class="ns-sidebar-backdrop" data-action="close-sidebar"></div>' : ''}
       <main class="ns-main">
         ${topbarHtml}
         <div class="ns-messages" id="ns-messages-scroll">
@@ -1388,6 +1420,22 @@
     }
     if (act === 'close-modal') { state.modal = null; render(); return; }
     if (act === 'toggle-sidebar') { state.sidebarOpen = !state.sidebarOpen; render(); return; }
+    if (act === 'toggle-sidebar-tab') {
+      const tab = target.dataset.tab === 'skills' ? 'skills' : 'history';
+      if (state.sidebarOpen && state.sidebarTab === tab) {
+        state.sidebarOpen = false;
+      } else {
+        state.sidebarTab = tab;
+        state.sidebarOpen = true;
+      }
+      render(); return;
+    }
+    if (act === 'set-sidebar-tab') {
+      state.sidebarTab = target.dataset.tab === 'skills' ? 'skills' : 'history';
+      render(); return;
+    }
+    if (act === 'close-sidebar') { state.sidebarOpen = false; render(); return; }
+    if (act === 'set-skill-cat') { state.skillCatFilter = target.dataset.cat || 'ALL'; render(); return; }
     if (act === 'close-drawer') {
       try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'ASKNS_CLOSE_DRAWER' }, window.location.origin); } catch (_) {}
       return;

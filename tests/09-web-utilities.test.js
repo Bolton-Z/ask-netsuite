@@ -130,5 +130,17 @@ test('CSS and JS implement draggable splitter, Ask Oracle side-by-side drawer sp
   assert.ok(appJs.includes('ASKNS_DRAWER_RESIZE'), 'askns-app.js must emit ASKNS_DRAWER_RESIZE');
   assert.ok(appJs.includes('function syncHostDrawerCanvas('), 'askns-app.js must define syncHostDrawerCanvas');
   assert.ok(appJs.includes('toggle-canvas-wide'), 'askns-app.js must support toggle-canvas-wide action');
+
+  assert.ok(css.includes('grid-template-rows: minmax(0, 1fr);'), '.ns-shell must bound grid row height');
+  const bodyChildMatch = css.match(/\.ns-canvas-body\s*>\s*\*\s*\{([^}]*)\}/);
+  assert.ok(bodyChildMatch && bodyChildMatch[1].includes('flex-shrink: 0;'), '.ns-canvas-body children must not flex-shrink');
+  assert.ok(css.includes('max-height: 290px;'), 'Canvas SVG chart must cap height when widened');
+  assert.ok(css.includes('.ns-sidebar-tabs'), 'CSS must define .ns-sidebar-tabs');
+  assert.ok(css.includes('.ns-sidebar-backdrop'), 'CSS must define .ns-sidebar-backdrop');
+
+  assert.ok(appJs.includes('toggle-sidebar-tab'), 'askns-app.js must define toggle-sidebar-tab action');
+  assert.ok(appJs.includes('data-tab="history"') && appJs.includes('data-tab="skills"'), 'askns-app.js must split history and skills tabs');
+  assert.ok(appJs.includes('set-skill-cat'), 'askns-app.js must support set-skill-cat filtering');
+  assert.ok(appJs.includes('close-sidebar'), 'askns-app.js must support close-sidebar action');
 });
 
