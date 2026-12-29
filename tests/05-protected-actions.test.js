@@ -200,3 +200,107 @@ test('describeRecordFields inspects mandatory fields and subsidiary-scoped locat
   assert.ok(res.sublists.includes('item'));
 });
 
+test('normalizeSavedSearchSpec handles real NetSuite shorthands, Chinese labels, operators, and SuiteQL column remaps', () => {
+  const { am } = setup();
+
+  const s1 = am.normalizeSavedSearchSpec({
+    type: 'SalesOrd',
+    title: '待开票销售订单',
+    columns: 'tranid, entityname, foreigntotal',
+    filters: ['status=SalesOrd:F']
+  }, { isSimulator: false });
+  assert.equal(s1.type, 'salesorder');
+  assert.deepEqual([...s1.columns], ['tranid', 'entity', 'total']);
+  assert.deepEqual(JSON.parse(JSON.stringify(s1.filters)), [['mainline', 'is', 'T'], 'AND', ['status', 'anyof', 'SalesOrd:F']]);
+  assert.equal(s1.id, undefined);
+
+  const s2 = am.normalizeSavedSearchSpec({
+    type: 'salesorder',
+    title: '待开票',
+    filters: ['status=待开票'],
+    columns: ['tranid', 'statusname', 'foreignamountunpaid']
+  }, { isSimulator: false });
+  assert.deepEqual([...s2.columns], ['tranid', 'statusref', 'amountremaining']);
+  assert.deepEqual(JSON.parse(JSON.stringify(s2.filters)), [['mainline', 'is', 'T'], 'AND', ['status', 'anyof', 'SalesOrd:E', 'SalesOrd:F']]);
+
+  const s3 = am.normalizeSavedSearchSpec({
+    type: 'salesorder',
+    title: '复合条件测试',
+    filters: [['status', 'is', 'F'], ['amount', 'is', 1000]],
+    columns: ['tranid', 'amount']
+  }, { isSimulator: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(s3.filters)), [
+    ['mainline', 'is', 'T'],
+    'AND',
+    ['status', 'anyof', 'SalesOrd:F'],
+    'AND',
+    ['amount', 'equalto', 1000]
+  ]);
+});
+
+test('proposeCreateSavedSearch fails fast on dry-run error without creating a PendingAction card', () => {
+  const { env, cfg, recTools, finUser } = setup();
+  const fPolicy = cfg.getEffectiveRolePolicy(finUser);
+  const origSearchCreate = env.modules['N/search'].create;
+  const beforeCount = env.state.tables.customrecord_askns_pending_act ? env.state.tables.customrecord_askns_pending_act.length : 0;
+  env.modules['N/search'].create = () => {
+    throw new Error('SSS_INVALID_SRCH_FILTER: An nlobjSearchFilter contains invalid search criteria');
+  };
+  try {
+    const res = recTools.proposeCreateSavedSearch({
+      title: '错误搜索测试',
+      type: 'salesorder',
+      filters: ['badfield=123'],
+      columns: ['tranid']
+    }, { currentUser: finUser, rolePolicy: fPolicy, sessionId: 's_err' });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'SAVED_SEARCH_DRY_RUN_FAILED');
+    assert.ok(res.error.includes('SSS_INVALID_SRCH_FILTER'));
+    assert.ok(res.hint && res.hint.includes('SalesOrd:E'));
+    const afterCount = env.state.tables.customrecord_askns_pending_act ? env.state.tables.customrecord_askns_pending_act.length : 0;
+    assert.equal(afterCount, beforeCount, 'must not persist a PendingAction when dry-run throws');
+  } finally {
+    env.modules['N/search'].create = origSearchCreate;
+  }
+});
+
+test('confirmPendingAction CREATE_SAVED_SEARCH omits empty id, creates Column objects, and retries on duplicate title', () => {
+  const { env, cfg, am, recTools, finUser } = setup();
+  const fPolicy = cfg.getEffectiveRolePolicy(finUser);
+  const ctx = { currentUser: finUser, rolePolicy: fPolicy, sessionId: 's_save' };
+
+  const proposed = recTools.proposeCreateSavedSearch({
+    title: '待开票销售订单',
+    type: 'salesorder',
+    filters: ['status=Pending Billing'],
+    columns: ['tranid', 'entity', 'total']
+  }, ctx);
+  assert.equal(proposed.ok, true);
+
+  const origSearchCreate = env.modules['N/search'].create;
+  const calls = [];
+  env.modules['N/search'].create = (opts) => {
+    calls.push(opts);
+    return {
+      run: () => ({ getRange: () => [] }),
+      save: () => {
+        if (calls.length === 1) {
+          throw new Error('A search has already been saved with that name. Please use a different name.');
+        }
+        return 'customsearch_saved_99';
+      }
+    };
+  };
+  try {
+    const exec = am.confirmPendingAction(proposed.pendingAction.id, finUser, fPolicy);
+    assert.equal(exec.status, 'EXECUTED');
+    assert.equal(exec.result.searchId, 'customsearch_saved_99');
+    assert.equal(calls.length, 2, 'should retry once with unique title suffix on duplicate name');
+    assert.equal(Object.prototype.hasOwnProperty.call(calls[0], 'id'), false, 'must omit id property when unspecified');
+    assert.equal(Object.prototype.hasOwnProperty.call(calls[1], 'id'), false, 'retry must omit id property');
+    assert.ok(calls[1].title.startsWith('待开票销售订单 ('), 'retry title must include suffix');
+    assert.ok(typeof calls[0].columns[0] === 'object', 'columns should be converted via search.createColumn');
+  } finally {
+    env.modules['N/search'].create = origSearchCreate;
+  }
+});

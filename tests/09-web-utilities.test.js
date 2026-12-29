@@ -147,5 +147,12 @@ test('CSS and JS implement draggable splitter, Ask Oracle side-by-side drawer sp
   assert.equal(css.includes('ns-oracle-disclaimer'), false, 'askns-styles.css must not retain ns-oracle-disclaimer');
   assert.equal(appJs.includes('可能会出错的 AI'), false, 'askns-app.js must not contain Chinese AI mistake disclaimer');
   assert.equal(appJs.includes('AI that may make mistakes'), false, 'askns-app.js must not contain English AI mistake disclaimer');
-});
 
+  const paStart = appJs.indexOf('function renderPendingAction(');
+  const paEnd = appJs.indexOf('function renderSdfPack(', paStart);
+  const paBody = appJs.slice(paStart, paEnd);
+  const resIdx = paBody.indexOf('${resultHtml}');
+  const diffIdx = paBody.indexOf('${diffHtml}');
+  assert.ok(resIdx > 0 && diffIdx > 0 && resIdx < diffIdx, 'renderPendingAction must render resultHtml above diffHtml');
+  assert.ok(paBody.includes("pa.action_type === 'CREATE_SAVED_SEARCH'"), 'renderPendingAction must tailor retry prompt for Saved Search failures');
+});

@@ -247,6 +247,380 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
     return val;
   }
 
+  const SEARCH_TYPE_ALIASES = {
+    salesord: 'salesorder', sales_order: 'salesorder', 'sales order': 'salesorder',
+    purchord: 'purchaseorder', purchase_order: 'purchaseorder', 'purchase order': 'purchaseorder',
+    custinvc: 'invoice', customerinvoice: 'invoice',
+    vendbill: 'vendorbill', vendor_bill: 'vendorbill', bill: 'vendorbill',
+    itemship: 'itemfulfillment', item_fulfillment: 'itemfulfillment',
+    itemrcpt: 'itemreceipt', item_receipt: 'itemreceipt',
+    journal: 'journalentry', journal_entry: 'journalentry',
+    custcred: 'creditmemo', credit_memo: 'creditmemo',
+    vendcred: 'vendorcredit', vendor_credit: 'vendorcredit',
+    cash_sale: 'cashsale',
+    custpymt: 'customerpayment', customer_payment: 'customerpayment',
+    inventory_item: 'inventoryitem'
+  };
+  const TXN_SEARCH_TYPES = {
+    transaction: null,
+    salesorder: 'SalesOrd',
+    purchaseorder: 'PurchOrd',
+    invoice: 'CustInvc',
+    vendorbill: 'VendBill',
+    journalentry: 'Journal',
+    itemfulfillment: 'ItemShip',
+    estimate: 'Estimate',
+    cashsale: 'CashSale',
+    creditmemo: 'CustCred',
+    vendorcredit: 'VendCred',
+    returnauthorization: 'RtnAuth',
+    transferorder: 'TrnfrOrd'
+  };
+  const TXN_CODE_CANON = {
+    salesord: 'SalesOrd', salesorder: 'SalesOrd',
+    purchord: 'PurchOrd', purchaseorder: 'PurchOrd',
+    custinvc: 'CustInvc', invoice: 'CustInvc',
+    vendbill: 'VendBill', vendorbill: 'VendBill',
+    journal: 'Journal', journalentry: 'Journal',
+    itemship: 'ItemShip', itemfulfillment: 'ItemShip',
+    estimate: 'Estimate',
+    cashsale: 'CashSale',
+    custcred: 'CustCred', creditmemo: 'CustCred',
+    vendcred: 'VendCred', vendorcredit: 'VendCred',
+    rtnauth: 'RtnAuth', returnauthorization: 'RtnAuth',
+    trnfrord: 'TrnfrOrd', transferorder: 'TrnfrOrd'
+  };
+  const SELECT_SEARCH_FIELDS = new Set(['status', 'type', 'entity', 'name', 'customer', 'vendor', 'employee', 'salesrep', 'item', 'location', 'subsidiary', 'department', 'class', 'currency', 'terms', 'account', 'postingperiod', 'internalid', 'createdfrom']);
+  const NUMERIC_SEARCH_FIELDS = new Set(['amount', 'total', 'fxamount', 'amountremaining', 'amountpaid', 'balance', 'overduebalance', 'creditlimit', 'quantity', 'rate', 'daysopen', 'daysoverdue']);
+  const DATE_SEARCH_FIELDS = new Set(['trandate', 'duedate', 'datecreated', 'lastmodifieddate', 'shipdate', 'closedate']);
+  const CHECKBOX_SEARCH_FIELDS = new Set(['mainline', 'taxline', 'shipping', 'cogs', 'posting', 'voided', 'isinactive', 'memorized']);
+  const TXN_LINE_COLUMNS = new Set(['item', 'quantity', 'quantityshiprecv', 'quantitybilled', 'rate', 'linesequencenumber', 'line']);
+  const TXN_COL_REMAP = {
+    foreigntotal: 'total',
+    foreignamountunpaid: 'amountremaining',
+    entityname: 'entity',
+    companyname: 'entity',
+    statusname: 'statusref',
+    id: 'internalid'
+  };
+  const STATUS_LABEL_MAP = {
+    SalesOrd: {
+      'pending approval': ['SalesOrd:A'], '待审批': ['SalesOrd:A'],
+      'pending fulfillment': ['SalesOrd:B'], '待履行': ['SalesOrd:B'], '待发货': ['SalesOrd:B'],
+      cancelled: ['SalesOrd:C'], '已取消': ['SalesOrd:C'],
+      'partially fulfilled': ['SalesOrd:D'], '部分履行': ['SalesOrd:D'],
+      'pending billing/partially fulfilled': ['SalesOrd:E'], '待开票/部分履行': ['SalesOrd:E'],
+      'pending billing': ['SalesOrd:E', 'SalesOrd:F'], '待开票': ['SalesOrd:E', 'SalesOrd:F'],
+      billed: ['SalesOrd:G'], 'fully billed': ['SalesOrd:G'], '已开票': ['SalesOrd:G'],
+      closed: ['SalesOrd:H'], '已关闭': ['SalesOrd:H']
+    },
+    PurchOrd: {
+      'pending supervisor approval': ['PurchOrd:A'], 'pending approval': ['PurchOrd:A'], '待审批': ['PurchOrd:A'],
+      'pending receipt': ['PurchOrd:B'], '待收货': ['PurchOrd:B'],
+      'partially received': ['PurchOrd:D'], '部分收货': ['PurchOrd:D'],
+      'pending bill': ['PurchOrd:E', 'PurchOrd:F'], 'pending billing': ['PurchOrd:E', 'PurchOrd:F'], '待收票': ['PurchOrd:E', 'PurchOrd:F'], '待开票': ['PurchOrd:E', 'PurchOrd:F'],
+      'fully billed': ['PurchOrd:G'], '已开票': ['PurchOrd:G'],
+      closed: ['PurchOrd:H'], '已关闭': ['PurchOrd:H']
+    },
+    CustInvc: { open: ['CustInvc:A'], '未结': ['CustInvc:A'], 'paid in full': ['CustInvc:B'], '已付清': ['CustInvc:B'] },
+    VendBill: { open: ['VendBill:A'], '未结': ['VendBill:A'], 'paid in full': ['VendBill:B'], '已付清': ['VendBill:B'] },
+    Journal: { 'pending approval': ['Journal:A'], '待审批': ['Journal:A'], 'approved for posting': ['Journal:B'], '已审批': ['Journal:B'] }
+  };
+  const KNOWN_SEARCH_OP_RE = /^(is|isnot|anyof|noneof|contains|doesnotcontain|startswith|equalto|notequalto|greaterthan|greaterthanorequalto|lessthan|lessthanorequalto|between|notbetween|on|before|after|onorafter|onorbefore|noton|within|notwithin|isempty|isnotempty|allof|notallof|haskeywords|any|=|==|!=|<>|>|>=|<|<=|in|not\s+in|notin|like|eq|equals|ne|gt|gte|lt|lte)$/i;
+
+  function stripOuterQuotes(v) {
+    if (typeof v !== 'string') return v;
+    const t = v.trim();
+    if (t.length >= 2 && ((t[0] === "'" && t[t.length - 1] === "'") || (t[0] === '"' && t[t.length - 1] === '"'))) {
+      return t.slice(1, -1).trim();
+    }
+    return t;
+  }
+
+  function normalizeSearchOp(fieldName, rawOp) {
+    const f = String(fieldName || '').toLowerCase();
+    const o = String(rawOp || 'is').trim().toLowerCase().replace(/\s+/g, ' ');
+    let op = o;
+    if (o === '=' || o === '==' || o === 'eq' || o === 'equals') op = 'is';
+    else if (o === '!=' || o === '<>' || o === 'ne') op = 'isnot';
+    else if (o === 'in') op = 'anyof';
+    else if (o === 'not in' || o === 'notin') op = 'noneof';
+    else if (o === '>' || o === 'gt') op = 'greaterthan';
+    else if (o === '>=' || o === 'gte') op = 'greaterthanorequalto';
+    else if (o === '<' || o === 'lt') op = 'lessthan';
+    else if (o === '<=' || o === 'lte') op = 'lessthanorequalto';
+    else if (o === 'like') op = 'contains';
+
+    if (SELECT_SEARCH_FIELDS.has(f)) {
+      if (op === 'is') op = 'anyof';
+      else if (op === 'isnot') op = 'noneof';
+    } else if (NUMERIC_SEARCH_FIELDS.has(f)) {
+      if (op === 'is') op = 'equalto';
+      else if (op === 'isnot') op = 'notequalto';
+    } else if (DATE_SEARCH_FIELDS.has(f)) {
+      if (op === 'is') op = 'on';
+      else if (op === 'isnot') op = 'noton';
+      else if (op === 'greaterthan') op = 'after';
+      else if (op === 'greaterthanorequalto') op = 'onorafter';
+      else if (op === 'lessthan') op = 'before';
+      else if (op === 'lessthanorequalto') op = 'onorbefore';
+      else if (op === 'between') op = 'within';
+    }
+    return op;
+  }
+
+  function parseFilterShorthand(str) {
+    const s = String(str || '').trim();
+    if (!s) return null;
+    const inMatch = s.match(/^([a-z0-9_.]+)\s+(not\s+in|in)\s*\(([^)]*)\)$/i);
+    if (inMatch) {
+      const vals = inMatch[3].split(',').map((v) => stripOuterQuotes(v)).filter((v) => v !== '');
+      return [inMatch[1].trim(), inMatch[2].toLowerCase().includes('not') ? 'noneof' : 'anyof', ...vals];
+    }
+    const symMatch = s.match(/^([a-z0-9_.]+)\s*(==|!=|<>|>=|<=|=|>|<)\s*(.+)$/i);
+    if (symMatch) {
+      return [symMatch[1].trim(), symMatch[2], stripOuterQuotes(symMatch[3])];
+    }
+    const unaryMatch = s.match(/^([a-z0-9_.]+)\s+(isempty|isnotempty)$/i);
+    if (unaryMatch) {
+      return [unaryMatch[1].trim(), unaryMatch[2].toLowerCase()];
+    }
+    const wordMatch = s.match(/^([a-z0-9_.]+)\s+(isnot|anyof|noneof|doesnotcontain|contains|startswith|greaterthanorequalto|greaterthan|lessthanorequalto|lessthan|equalto|notequalto|onorafter|onorbefore|notwithin|within|before|after|on|noton|like|is|eq|equals|ne|gt|gte|lt|lte|notin)\s+(.+)$/i);
+    if (wordMatch) {
+      const rawVal = wordMatch[3].trim();
+      if (/^(anyof|noneof|notin)$/i.test(wordMatch[2]) && rawVal.includes(',')) {
+        const vals = rawVal.split(',').map((v) => stripOuterQuotes(v)).filter((v) => v !== '');
+        return [wordMatch[1].trim(), wordMatch[2], ...vals];
+      }
+      return [wordMatch[1].trim(), wordMatch[2], stripOuterQuotes(rawVal)];
+    }
+    return null;
+  }
+
+  function normalizeSearchFilterValue(field, val, txnCode, isSimulator) {
+    const f = String(field || '').toLowerCase();
+    if (CHECKBOX_SEARCH_FIELDS.has(f)) {
+      const s = String(val ?? '').trim().toLowerCase();
+      if (val === true || s === 'true' || s === 'yes' || s === 't' || s === '1') return ['T'];
+      if (val === false || s === 'false' || s === 'no' || s === 'f' || s === '0') return ['F'];
+    }
+    if (!isSimulator && f === 'status' && txnCode) {
+      const s = stripOuterQuotes(String(val ?? '')).trim();
+      if (/^[A-Za-z]+:[A-Za-z0-9]$/.test(s)) return [s];
+      if (/^[a-z]$/i.test(s)) return [`${txnCode}:${s.toUpperCase()}`];
+      const lblMap = STATUS_LABEL_MAP[txnCode];
+      if (lblMap) {
+        const key = s.toLowerCase();
+        if (lblMap[key]) return lblMap[key].slice();
+      }
+      return [s];
+    }
+    return [typeof val === 'string' ? stripOuterQuotes(val) : val];
+  }
+
+  function inferTxnCodeFromRawFilters(rawFilters) {
+    if (!Array.isArray(rawFilters)) return null;
+    for (const item of rawFilters) {
+      if (Array.isArray(item)) {
+        if (item.length >= 3 && typeof item[0] === 'string' && item[0].toLowerCase() === 'type') {
+          const v = Array.isArray(item[2]) ? item[2][0] : item[2];
+          const mapped = TXN_CODE_CANON[String(v || '').trim().toLowerCase()];
+          if (mapped) return mapped;
+        } else {
+          const nested = inferTxnCodeFromRawFilters(item);
+          if (nested) return nested;
+        }
+      } else if (typeof item === 'string') {
+        const parsed = parseFilterShorthand(item);
+        if (parsed && parsed[0].toLowerCase() === 'type' && parsed[2] !== undefined) {
+          const mapped = TXN_CODE_CANON[String(parsed[2] || '').trim().toLowerCase()];
+          if (mapped) return mapped;
+        }
+      } else if (isPlainObject(item)) {
+        const nm = String(item.name || item.field || '').toLowerCase();
+        if (nm === 'type') {
+          const rawV = item.values !== undefined ? item.values : item.value;
+          const v = Array.isArray(rawV) ? rawV[0] : rawV;
+          const mapped = TXN_CODE_CANON[String(v || '').trim().toLowerCase()];
+          if (mapped) return mapped;
+        }
+      }
+    }
+    return null;
+  }
+
+  function hasMainlineFilter(filters) {
+    if (!Array.isArray(filters)) return false;
+    for (const item of filters) {
+      if (Array.isArray(item)) {
+        if (item.length >= 2 && typeof item[0] === 'string' && item[0].toLowerCase() === 'mainline') return true;
+        if (hasMainlineFilter(item)) return true;
+      } else if (isPlainObject(item) && String(item.name || item.field || '').toLowerCase() === 'mainline') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function normalizeSavedSearchSpec(rawSpec, options = {}) {
+    const raw = rawSpec || {};
+    const isSimulator = options.isSimulator !== undefined ? Boolean(options.isSimulator) : configService.isLocalSimulator();
+    const rawType = String(raw.type || 'transaction').trim().toLowerCase();
+    const type = SEARCH_TYPE_ALIASES[rawType] || rawType || 'transaction';
+    const isTxnSearch = Object.prototype.hasOwnProperty.call(TXN_SEARCH_TYPES, type);
+
+    // Columns
+    let colsIn = raw.columns;
+    if (typeof colsIn === 'string') {
+      const parsedCols = safeParseJsonObj(colsIn, null);
+      colsIn = Array.isArray(parsedCols) ? parsedCols : colsIn.split(',').map((c) => c.trim()).filter(Boolean);
+    }
+    if (!Array.isArray(colsIn)) colsIn = [];
+    let columns = colsIn.map((c) => {
+      if (typeof c === 'string') {
+        const trimmed = c.trim();
+        if (!trimmed) return null;
+        if (!isSimulator && isTxnSearch && TXN_COL_REMAP[trimmed.toLowerCase()]) {
+          return TXN_COL_REMAP[trimmed.toLowerCase()];
+        }
+        return trimmed;
+      }
+      if (isPlainObject(c) && c.name) {
+        const nameStr = String(c.name).trim();
+        const mapped = (!isSimulator && isTxnSearch && TXN_COL_REMAP[nameStr.toLowerCase()]) || nameStr;
+        return Object.assign({}, c, { name: mapped });
+      }
+      return null;
+    }).filter(Boolean);
+    if (!columns.length) {
+      columns = isTxnSearch ? ['tranid', 'entity', 'trandate', 'statusref', 'total', 'memo'] : ['internalid', 'entityid'];
+    }
+
+    // Filters
+    let filtersIn = raw.filters;
+    if (typeof filtersIn === 'string') {
+      const t = filtersIn.trim();
+      const parsed = safeParseJsonObj(t, null);
+      filtersIn = parsed !== null ? parsed : (t ? [t] : []);
+    }
+    if (isPlainObject(filtersIn)) filtersIn = [filtersIn];
+    if (!Array.isArray(filtersIn)) filtersIn = [];
+
+    const isFlatSingleTuple = filtersIn.length >= 3
+      && typeof filtersIn[0] === 'string'
+      && /^[a-z0-9_.]+$/i.test(filtersIn[0].trim())
+      && KNOWN_SEARCH_OP_RE.test(String(filtersIn[1] || '').trim());
+    const topList = isFlatSingleTuple ? [filtersIn] : filtersIn;
+
+    const txnCode = TXN_SEARCH_TYPES[type] || (type === 'transaction' ? inferTxnCodeFromRawFilters(topList) : null);
+
+    const normalizeSingleClause = (tuple) => {
+      const fieldRaw = String(tuple[0] || '').trim();
+      if (!fieldRaw) return null;
+      const op = normalizeSearchOp(fieldRaw, tuple[1]);
+      if (op === 'isempty' || op === 'isnotempty') return [fieldRaw, op];
+      const rawVals = tuple.slice(2).reduce((acc, v) => acc.concat(Array.isArray(v) ? v : [v]), []);
+      if (!rawVals.length) return [fieldRaw, op];
+      const expanded = [];
+      const seen = new Set();
+      for (const rv of rawVals) {
+        const mappedList = normalizeSearchFilterValue(fieldRaw, rv, txnCode, isSimulator);
+        for (const mv of mappedList) {
+          const key = `${typeof mv}:${String(mv)}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            expanded.push(mv);
+          }
+        }
+      }
+      return [fieldRaw, op, ...expanded];
+    };
+
+    const normalizeFilterExprList = (list) => {
+      const out = [];
+      for (const item of list) {
+        if (typeof item === 'string') {
+          const t = item.trim();
+          if (!t) continue;
+          if (/^(AND|OR)$/i.test(t)) {
+            if (out.length && typeof out[out.length - 1] !== 'string') out.push(t.toUpperCase());
+            continue;
+          }
+          const parsed = parseFilterShorthand(t);
+          if (parsed) {
+            const norm = normalizeSingleClause(parsed);
+            if (norm) {
+              if (out.length && typeof out[out.length - 1] !== 'string') out.push('AND');
+              out.push(norm);
+            }
+          }
+        } else if (isPlainObject(item)) {
+          const nm = String(item.name || item.field || '').trim();
+          if (!nm) continue;
+          const rawOp = item.operator || item.op || 'is';
+          const op = normalizeSearchOp(nm, rawOp);
+          const rawV = item.values !== undefined ? item.values : item.value;
+          const valsArr = rawV === undefined || rawV === null ? [] : (Array.isArray(rawV) ? rawV : [rawV]);
+          const expanded = [];
+          const seen = new Set();
+          for (const rv of valsArr) {
+            const mappedList = normalizeSearchFilterValue(nm, rv, txnCode, isSimulator);
+            for (const mv of mappedList) {
+              const key = `${typeof mv}:${String(mv)}`;
+              if (!seen.has(key)) {
+                seen.add(key);
+                expanded.push(mv);
+              }
+            }
+          }
+          const clause = item.join
+            ? Object.assign({}, item, { name: nm, operator: op, values: expanded.length === 1 ? expanded[0] : expanded })
+            : [nm, op, ...expanded];
+          if (out.length && typeof out[out.length - 1] !== 'string') out.push('AND');
+          out.push(clause);
+        } else if (Array.isArray(item)) {
+          if (!item.length) continue;
+          const isLeaf = item.length >= 2
+            && typeof item[0] === 'string'
+            && /^[a-z0-9_.]+$/i.test(item[0].trim())
+            && KNOWN_SEARCH_OP_RE.test(String(item[1] || '').trim());
+          const normalizedItem = isLeaf ? normalizeSingleClause(item) : normalizeFilterExprList(item);
+          if (normalizedItem && normalizedItem.length) {
+            if (out.length && typeof out[out.length - 1] !== 'string') out.push('AND');
+            out.push(normalizedItem);
+          }
+        }
+      }
+      if (out.length && typeof out[out.length - 1] === 'string') out.pop();
+      return out;
+    };
+
+    let filters = normalizeFilterExprList(topList);
+    const hasLineCol = columns.some((c) => TXN_LINE_COLUMNS.has(String(typeof c === 'string' ? c : c.name).toLowerCase()));
+    if (!isSimulator && isTxnSearch && type !== 'journalentry' && !hasMainlineFilter(filters) && !hasLineCol) {
+      filters = filters.length ? [['mainline', 'is', 'T'], 'AND', ...filters] : [['mainline', 'is', 'T']];
+    }
+
+    const title = String(raw.title || 'Ask NetSuite Search').trim().slice(0, 100) || 'Ask NetSuite Search';
+    let id;
+    if (raw.id !== undefined && raw.id !== null && String(raw.id).trim() !== '') {
+      let cleanId = String(raw.id).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+      if (cleanId) {
+        if (!cleanId.startsWith('customsearch')) cleanId = `customsearch_${cleanId}`;
+        id = cleanId.slice(0, 40);
+      }
+    }
+
+    return {
+      type,
+      title,
+      id,
+      isPublic: Boolean(raw.isPublic),
+      filters,
+      columns
+    };
+  }
+
   function applyFieldsAndSublists(rec, rawFields, rawSublists) {
     const { fields, sublists } = normalizeFieldsAndSublists(rawFields, rawSublists);
 
@@ -396,16 +770,34 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
         const savedId = existing.save();
         execResult = { recordType: target, recordId: String(savedId), url: url.resolveRecord({ recordType: target, recordId: String(savedId) }) };
       } else if (pa.action_type === 'CREATE_SAVED_SEARCH') {
-        const s = search.create({
-          type: p.type,
-          title: p.title,
-          id: p.id || undefined,
-          isPublic: Boolean(p.isPublic),
-          filters: p.filters || [],
-          columns: p.columns || []
+        const spec = normalizeSavedSearchSpec(p);
+        const searchCols = spec.columns.map((c) => {
+          if (typeof c === 'string') return search.createColumn ? search.createColumn({ name: c }) : c;
+          return search.createColumn ? search.createColumn(c) : c;
         });
-        const searchId = s.save();
-        execResult = { searchId: String(searchId), title: p.title, url: `/app/common/search/searchresults.nl?searchid=${encodeURIComponent(searchId)}` };
+        const createOpts = {
+          type: spec.type,
+          title: spec.title,
+          isPublic: Boolean(spec.isPublic),
+          filters: spec.filters,
+          columns: searchCols
+        };
+        if (spec.id) createOpts.id = spec.id;
+        let savedTitle = spec.title;
+        let searchId;
+        try {
+          searchId = search.create(createOpts).save();
+        } catch (saveErr) {
+          if (/already been saved|not unique|已保存|唯一/i.test(String((saveErr && saveErr.message) || saveErr))) {
+            savedTitle = `${spec.title.slice(0, 90)} (${String(Date.now()).slice(-4)})`;
+            const retryOpts = Object.assign({}, createOpts, { title: savedTitle });
+            delete retryOpts.id;
+            searchId = search.create(retryOpts).save();
+          } else {
+            throw saveErr;
+          }
+        }
+        execResult = { searchId: String(searchId), title: savedTitle, url: `/app/common/search/searchresults.nl?searchid=${encodeURIComponent(searchId)}` };
       } else if (pa.action_type === 'SAVE_SCRIPT_FILE') {
         const fName = String(p.fileName || '').replace(/[^\w.\-]/g, '_');
         if (!/\.js$/i.test(fName)) throw new Error('Script file must end with .js');
@@ -508,6 +900,7 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
     ALLOWED_TRANSFORMS,
     isAllowedRecordType,
     normalizeFieldsAndSublists,
+    normalizeSavedSearchSpec,
     coerceFieldValue,
     writeAuditLog,
     listAuditLogs,

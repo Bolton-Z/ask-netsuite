@@ -246,7 +246,7 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     const normalized = actionManager.normalizeFieldsAndSublists(args.fields, args.sublists);
     const changes = [
       { field: 'createdfrom', before: null, after: srcLabel },
-      { field: 'entity', before: null, after: src.getValue({ fieldId: 'entityname' }) || src.getValue({ fieldId: 'entity' }) },
+      { field: 'entity', before: null, after: (typeof src.getText === 'function' && src.getText({ fieldId: 'entity' })) || src.getValue({ fieldId: 'entityname' }) || src.getValue({ fieldId: 'entity' }) },
       ...Object.entries(normalized.fields).map(([k, v]) => ({ field: k, before: null, after: v }))
     ];
     const pa = actionManager.createPendingAction({
@@ -298,52 +298,80 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     return { ok: true, pendingAction: pa };
   }
 
+  const DRY_RUN_TEXT_FIELDS = new Set(['entity', 'status', 'statusref', 'subsidiary', 'location', 'currency', 'item', 'type', 'salesrep', 'department', 'class', 'terms']);
+
   function proposeCreateSavedSearch(args, ctx) {
     if (!ctx.rolePolicy.can_save_search) {
       return { ok: false, code: 'FORBIDDEN', error: '当前角色未开启 Saved Search 保存权限' };
     }
-    const sType = String(args.type || 'transaction');
-    const title = String(args.title || 'Ask NetSuite Search');
-    const filters = Array.isArray(args.filters) ? args.filters : [];
-    const columns = Array.isArray(args.columns) ? args.columns : [];
+    const spec = actionManager.normalizeSavedSearchSpec({
+      type: args.type,
+      title: args.title,
+      id: args.id,
+      isPublic: args.isPublic,
+      filters: args.filters,
+      columns: args.columns
+    });
+    const colNames = spec.columns.map((c) => (typeof c === 'string' ? c : c.name));
+    const searchCols = spec.columns.map((c) => {
+      if (typeof c === 'string') return search.createColumn ? search.createColumn({ name: c }) : c;
+      return search.createColumn ? search.createColumn(c) : c;
+    });
 
-    // 5-row dry-run preview before creating approval card
+    // 5-row dry-run preview; fail fast without creating a doomed approval card
     let dryRunRows = [];
     try {
-      const colNames = columns.map((c) => (typeof c === 'string' ? c : c.name));
-      const searchCols = colNames.map((n, idx) => (typeof columns[idx] === 'string'
-        ? (search.createColumn ? search.createColumn({ name: n }) : n)
-        : columns[idx]));
-      const dry = search.create({ type: sType, filters, columns: searchCols });
+      const dry = search.create({ type: spec.type, filters: spec.filters, columns: searchCols });
       const range = dry.run().getRange({ start: 0, end: 5 });
       dryRunRows = range.map((r) => {
         const obj = { id: r.id };
         for (let i = 0; i < colNames.length; i++) {
-          obj[colNames[i]] = r.getValue(searchCols[i]);
+          const colName = colNames[i];
+          const colRef = searchCols[i];
+          let val = null;
+          let txt = '';
+          if (DRY_RUN_TEXT_FIELDS.has(String(colName).toLowerCase())) {
+            try { txt = r.getText ? r.getText(colRef) : ''; } catch (_) {
+              try { txt = r.getText ? r.getText(colName) : ''; } catch (__) { txt = ''; }
+            }
+          }
+          try { val = r.getValue(colRef); } catch (_) {
+            try { val = r.getValue(colName); } catch (__) { val = null; }
+          }
+          obj[colName] = txt || val;
         }
         return obj;
       });
     } catch (e) {
-      dryRunRows = [{ error: e.message }];
+      return {
+        ok: false,
+        code: 'SAVED_SEARCH_DRY_RUN_FAILED',
+        error: e.message || String(e),
+        normalizedType: spec.type,
+        normalizedFilters: spec.filters,
+        normalizedColumns: spec.columns,
+        hint: 'Saved Search dry-run failed — DO NOT give up; fix invalid column/filter IDs and retry propose_create_saved_search. Use valid N/search column IDs (e.g. tranid, entity, trandate, statusref, amount, total, amountremaining, memo) and filter expressions like [["mainline","is","T"],"AND",["status","anyof","SalesOrd:E","SalesOrd:F"]]. Status codes: SalesOrd A=Pending Approval, B=Pending Fulfillment, D=Partially Fulfilled, E=Pending Billing/Partially Fulfilled, F=Pending Billing, G=Billed, H=Closed; PurchOrd A=Pending Approval, B=Pending Receipt, D=Partially Received, E=Pending Billing/Partially Received, F=Pending Bill; CustInvc:A=Open; VendBill:A=Open.'
+      };
     }
 
+    const colLabels = spec.columns.map((c) => (typeof c === 'string' ? c : c.name));
     const pa = actionManager.createPendingAction({
       currentUser: ctx.currentUser,
       sessionId: ctx.sessionId,
       actionType: 'CREATE_SAVED_SEARCH',
-      targetType: sType,
+      targetType: spec.type,
       preview: {
-        title: `保存 Saved Search: ${title}`,
-        summary: `类型 ${sType}，预演命中样本 ${dryRunRows.length} 条`,
+        title: `保存 Saved Search: ${spec.title}`,
+        summary: `类型 ${spec.type}，预演命中样本 ${dryRunRows.length} 条`,
         changes: [
-          { field: 'title', before: null, after: title },
-          { field: 'type', before: null, after: sType },
-          { field: 'columns', before: null, after: columns.join(', ') },
-          { field: 'filters', before: null, after: JSON.stringify(filters) }
+          { field: 'title', before: null, after: spec.title },
+          { field: 'type', before: null, after: spec.type },
+          { field: 'columns', before: null, after: colLabels.join(', ') },
+          { field: 'filters', before: null, after: JSON.stringify(spec.filters) }
         ],
         dryRunRows
       },
-      payload: { type: sType, title, id: args.id, isPublic: Boolean(args.isPublic), filters, columns }
+      payload: { type: spec.type, title: spec.title, id: spec.id, isPublic: spec.isPublic, filters: spec.filters, columns: spec.columns }
     });
     return { ok: true, pendingAction: pa, dryRunCount: dryRunRows.length };
   }

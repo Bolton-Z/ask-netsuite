@@ -2177,7 +2177,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         const inList = compositeCodes.map((c) => `'${c}'`).join(', ');
         condsJoin.push(`BUILTIN.CF(t.status) IN (${inList})`);
         condsPlain.push(`BUILTIN.CF(status) IN (${inList})`);
-        searchFilters.push('AND', ['status', 'anyof', compositeCodes]);
+        searchFilters.push('AND', ['status', 'anyof', ...compositeCodes]);
       }
       if (candidates.length) {
         condsJoin.push(buildLikeOrClause(candidates, ['t.tranid', 't.memo', 'e.altname', 'e.entityid']));

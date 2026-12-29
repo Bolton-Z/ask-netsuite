@@ -487,21 +487,23 @@ function createMockNsEnv(options = {}) {
   // --- N/search helpers ---
   function matchFilter(row, filter) {
     if (!Array.isArray(filter) || filter.length < 3) return true;
-    const [field, op, val] = filter;
+    const field = filter[0];
+    const op = filter[1];
+    const rawVals = filter.slice(2);
+    const vals = rawVals.reduce((acc, v) => acc.concat(Array.isArray(v) ? v : [v]), []);
+    const firstVal = vals[0];
     const rv = getField(row, field);
     const o = String(op).toLowerCase();
     if (o === 'is' || o === 'anyof' || o === 'equalto') {
-      const vals = Array.isArray(val) ? val : [val];
       return vals.some((v) => String(rv ?? '').toLowerCase() === String(v ?? '').toLowerCase());
     }
     if (o === 'isnot' || o === 'noneof') {
-      const vals = Array.isArray(val) ? val : [val];
       return !vals.some((v) => String(rv ?? '').toLowerCase() === String(v ?? '').toLowerCase());
     }
-    if (o === 'contains') return String(rv ?? '').toLowerCase().includes(String(val ?? '').toLowerCase());
-    if (o === 'startswith') return String(rv ?? '').toLowerCase().startsWith(String(val ?? '').toLowerCase());
-    if (o === 'greaterthan') return Number(rv) > Number(val);
-    if (o === 'lessthan') return Number(rv) < Number(val);
+    if (o === 'contains') return String(rv ?? '').toLowerCase().includes(String(firstVal ?? '').toLowerCase());
+    if (o === 'startswith') return String(rv ?? '').toLowerCase().startsWith(String(firstVal ?? '').toLowerCase());
+    if (o === 'greaterthan') return Number(rv) > Number(firstVal);
+    if (o === 'lessthan') return Number(rv) < Number(firstVal);
     return true;
   }
 
@@ -519,7 +521,7 @@ function createMockNsEnv(options = {}) {
         pendingOp = part.toUpperCase();
         continue;
       }
-      const matched = Array.isArray(part) && part.length === 3 && typeof part[0] === 'string'
+      const matched = Array.isArray(part) && part.length >= 3 && typeof part[0] === 'string'
         ? matchFilter(row, part)
         : evalSearchFilters(row, part);
       result = result === null ? matched : (pendingOp === 'OR' ? result || matched : result && matched);

@@ -654,10 +654,15 @@
       resultHtml = `<div class="ns-action-ok">✓ ${t('执行结果', 'Result')}: ${esc(r.recordType ? `${r.recordType} #${r.recordId}` : (r.searchId ? `Search ${r.searchId}` : (r.fileName || JSON.stringify(r))))}${link}</div>`;
     } else if (status === 'FAILED') {
       const errText = (pa.result && (pa.result.error || pa.result.message)) || t('执行失败，请检查必填字段或 NetSuite 权限。', 'Execution failed. Please check required fields or permissions.');
-      const retryPrompt = t(
-        `刚才执行「${prev.title || pa.action_type}」失败，报错：${errText}。请检查字段（如 header fields 与 item sublists、location、subsidiary、price/rate 等）并帮我重新生成修正后的草稿。`,
-        `Executing "${prev.title || pa.action_type}" failed with error: ${errText}. Please inspect the fields (header fields vs item sublists, location, subsidiary, price/rate) and propose a corrected draft.`
-      );
+      const retryPrompt = pa.action_type === 'CREATE_SAVED_SEARCH'
+        ? t(
+          `刚才执行「${prev.title || pa.action_type}」失败，报错：${errText}。请检查 Saved Search 的 type、columns（如 tranid/entity/trandate/statusref/total/amountremaining/memo）和 filters（使用标准表达式 [["mainline","is","T"],"AND",["status","anyof",...]]，待开票用 SalesOrd:E/F）并帮我重新生成修正后的草稿。`,
+          `Executing "${prev.title || pa.action_type}" failed with error: ${errText}. Please check the Saved Search type, columns (tranid/entity/trandate/statusref/total/amountremaining/memo), and filters ([["mainline","is","T"],"AND",["status","anyof",...]], SalesOrd:E/F for Pending Billing) and propose a corrected draft.`
+        )
+        : t(
+          `刚才执行「${prev.title || pa.action_type}」失败，报错：${errText}。请检查字段（如 header fields 与 item sublists、location、subsidiary、price/rate 等）并帮我重新生成修正后的草稿。`,
+          `Executing "${prev.title || pa.action_type}" failed with error: ${errText}. Please inspect the fields (header fields vs item sublists, location, subsidiary, price/rate) and propose a corrected draft.`
+        );
       resultHtml = `<div class="ns-action-err"><div>✕ ${t('执行失败', 'Failed')}: ${esc(errText)}</div>` +
         `<div class="ns-action-btns" style="margin-top:8px;"><button type="button" class="ns-btn-ghost" style="flex:0;" data-action="quick-opt" data-text="${esc(retryPrompt)}">↻ ${t('让 AI 根据报错修正草稿', 'Ask AI to fix draft')}</button></div></div>`;
     }
@@ -668,10 +673,10 @@
         <span class="ns-status-badge${badgeCls}">${esc(status)}</span>
       </div>
       <div class="ns-action-summary">${esc(prev.summary || `${pa.action_type} · ${pa.target_type}`)}</div>
+      ${resultHtml}
       ${diffHtml}
       ${sublistHtml}
       ${sampleHtml}
-      ${resultHtml}
       ${status === 'PENDING' ? `<div class="ns-action-btns">
         <button type="button" class="ns-btn-forest" data-action="confirm-pa" data-id="${esc(pa.id)}"${isConfirming ? ' disabled' : ''}>${isConfirming ? t('执行中…', 'Executing…') : `✓ ${t('确认执行', 'Approve & Execute')}`}</button>
         <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="reject-pa" data-id="${esc(pa.id)}"${isConfirming ? ' disabled' : ''}>${t('取消', 'Reject')}</button>
