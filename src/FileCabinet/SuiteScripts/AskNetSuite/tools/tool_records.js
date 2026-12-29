@@ -51,8 +51,9 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     if (FORBIDDEN_LIFECYCLE.test(String(args.operation || ''))) {
       return { ok: false, code: 'UNSUPPORTED_OPERATION', error: 'V1 不支持作废/关闭/删除操作。' };
     }
-    const fields = args.fields || {};
-    const sublists = args.sublists || {};
+    const normalized = actionManager.normalizeFieldsAndSublists(args.fields, args.sublists);
+    const fields = normalized.fields;
+    const sublists = normalized.sublists;
     const changes = Object.entries(fields).map(([k, v]) => ({ field: k, before: null, after: v }));
     const pa = actionManager.createPendingAction({
       currentUser: ctx.currentUser,
@@ -82,10 +83,11 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     }
     const src = record.load({ type: fromType, id: args.fromId });
     const srcLabel = src.getValue({ fieldId: 'tranid' }) || `${fromType}#${args.fromId}`;
+    const normalized = actionManager.normalizeFieldsAndSublists(args.fields, args.sublists);
     const changes = [
       { field: 'createdfrom', before: null, after: srcLabel },
       { field: 'entity', before: null, after: src.getValue({ fieldId: 'entityname' }) || src.getValue({ fieldId: 'entity' }) },
-      ...Object.entries(args.fields || {}).map(([k, v]) => ({ field: k, before: null, after: v }))
+      ...Object.entries(normalized.fields).map(([k, v]) => ({ field: k, before: null, after: v }))
     ];
     const pa = actionManager.createPendingAction({
       currentUser: ctx.currentUser,
@@ -96,9 +98,9 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
         title: `单据转换: ${srcLabel} → ${toType.toUpperCase()}`,
         summary: args.summary || `基于 ${srcLabel} 转换生成 ${toType}`,
         changes,
-        sublists: args.sublists || {}
+        sublists: normalized.sublists
       },
-      payload: { fromType, fromId: args.fromId, toType, fields: args.fields || {}, sublists: args.sublists || {} }
+      payload: { fromType, fromId: args.fromId, toType, fields: normalized.fields, sublists: normalized.sublists }
     });
     return { ok: true, pendingAction: pa };
   }
@@ -115,8 +117,9 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
       return { ok: false, code: 'UNSUPPORTED_OPERATION', error: 'V1 不支持作废/关闭/删除操作。' };
     }
     const existing = record.load({ type: recType, id: args.recordId });
+    const normalized = actionManager.normalizeFieldsAndSublists(args.fields, args.sublists);
     const changes = [];
-    for (const [k, afterVal] of Object.entries(args.fields || {})) {
+    for (const [k, afterVal] of Object.entries(normalized.fields)) {
       changes.push({ field: k, before: existing.getValue({ fieldId: k }), after: afterVal });
     }
     const pa = actionManager.createPendingAction({
@@ -128,9 +131,9 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
         title: `更新 ${recType.toUpperCase()} #${args.recordId}`,
         summary: args.summary || `修改 ${changes.length} 个字段`,
         changes,
-        sublists: args.sublists || {}
+        sublists: normalized.sublists
       },
-      payload: { recordType: recType, recordId: args.recordId, fields: args.fields || {}, sublists: args.sublists || {} }
+      payload: { recordType: recType, recordId: args.recordId, fields: normalized.fields, sublists: normalized.sublists }
     });
     return { ok: true, pendingAction: pa };
   }

@@ -54,6 +54,7 @@
     editingPolicy: null,
     editingKb: null,
     editingSkill: null,
+    confirmingActionId: null,
     toast: null,
     toastTimer: null
   };
@@ -356,16 +357,42 @@
   }
 
   async function confirmPending(actionId) {
-    const res = await apiCall('action_confirm', { actionId });
-    if (!res.ok) return showToast((res.error && res.error.message) || t('执行失败', 'Execution failed'), true);
-    for (const m of state.messages) {
-      if (m.pendingAction && String(m.pendingAction.id) === String(actionId)) {
-        m.pendingAction.status = res.data.status || 'EXECUTED';
-        m.pendingAction.result = res.data.result || null;
-      }
-    }
-    showToast(t('已确认并执行成功', 'Action executed successfully'));
+    if (state.confirmingActionId && String(state.confirmingActionId) === String(actionId)) return;
+    state.confirmingActionId = String(actionId);
     render();
+    try {
+      const res = await apiCall('action_confirm', { actionId });
+      state.confirmingActionId = null;
+      if (!res.ok) {
+        const err = res.error || {};
+        for (const m of state.messages) {
+          if (m.pendingAction && String(m.pendingAction.id) === String(actionId)) {
+            if (err.actionStatus) m.pendingAction.status = err.actionStatus;
+            m.pendingAction.result = err.actionResult || { error: err.message || t('执行失败', 'Execution failed'), code: err.code };
+          }
+        }
+        showToast(err.message || t('执行失败', 'Execution failed'), true);
+        render();
+        return;
+      }
+      for (const m of state.messages) {
+        if (m.pendingAction && String(m.pendingAction.id) === String(actionId)) {
+          m.pendingAction.status = res.data.status || 'EXECUTED';
+          m.pendingAction.result = res.data.result || null;
+        }
+      }
+      showToast(t('已确认并执行成功', 'Action executed successfully'));
+      render();
+    } catch (e) {
+      state.confirmingActionId = null;
+      for (const m of state.messages) {
+        if (m.pendingAction && String(m.pendingAction.id) === String(actionId)) {
+          m.pendingAction.result = { error: e.message || 'Network error' };
+        }
+      }
+      showToast(e.message || t('执行失败', 'Execution failed'), true);
+      render();
+    }
   }
 
   async function rejectPending(actionId) {
@@ -521,10 +548,16 @@
   function renderPendingAction(pa) {
     if (!pa) return '';
     const status = String(pa.status || 'PENDING').toUpperCase();
-    const cls = status === 'EXECUTED' ? ' executed' : (status === 'REJECTED' ? ' rejected' : '');
-    const badgeCls = status === 'EXECUTED' ? ' ok' : (status === 'REJECTED' ? ' muted' : '');
+    const isConfirming = Boolean(state.confirmingActionId && String(state.confirmingActionId) === String(pa.id));
+    const cls = status === 'EXECUTED'
+      ? ' executed'
+      : (status === 'FAILED' ? ' failed' : (status === 'REJECTED' || status === 'EXPIRED' ? ' rejected' : ''));
+    const badgeCls = status === 'EXECUTED'
+      ? ' ok'
+      : (status === 'FAILED' ? ' err' : (status === 'REJECTED' || status === 'EXPIRED' ? ' muted' : ''));
     const prev = pa.preview || {};
     const changes = Array.isArray(prev.changes) ? prev.changes : (Array.isArray(prev.diffs) ? prev.diffs : []);
+    const sublists = prev.sublists && typeof prev.sublists === 'object' ? prev.sublists : {};
     const dryRows = Array.isArray(prev.dryRunRows) ? prev.dryRunRows : (Array.isArray(prev.sampleRows) ? prev.sampleRows : []);
 
     let diffHtml = '';
@@ -534,10 +567,29 @@
         '</tbody></table></div>';
     }
 
+    let sublistHtml = '';
+    for (const [slName, slLines] of Object.entries(sublists)) {
+      if (!Array.isArray(slLines) || !slLines.length) continue;
+      const flatLines = slLines.map((l) => (l && typeof l === 'object' && l.values ? Object.assign({}, l.values, l.op ? { op: l.op } : {}) : l));
+      const colSet = [];
+      for (const fl of flatLines) {
+        if (fl && typeof fl === 'object') {
+          for (const k of Object.keys(fl)) {
+            if (!colSet.includes(k)) colSet.push(k);
+          }
+        }
+      }
+      if (!colSet.length) continue;
+      sublistHtml += `<div class="ns-action-sub-title">${t('明细行', 'Lines')} · <code>${esc(slName)}</code> (${flatLines.length})</div>` +
+        `<div class="ns-table-wrap"><table class="ns-table"><thead><tr>${colSet.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>` +
+        flatLines.map((r) => `<tr>${colSet.map((k) => `<td>${esc(r && r[k] !== undefined && r[k] !== null ? (typeof r[k] === 'object' ? JSON.stringify(r[k]) : r[k]) : '—')}</td>`).join('')}</tr>`).join('') +
+        '</tbody></table></div>';
+    }
+
     let sampleHtml = '';
     if (dryRows.length) {
       const cols = Object.keys(dryRows[0]);
-      sampleHtml = `<div style="font-size:11.5px;font-weight:600;margin-top:8px;color:var(--ink-2);">${t('预演样本结果', 'Dry-Run Sample Rows')} (${dryRows.length})</div>` +
+      sampleHtml = `<div class="ns-action-sub-title">${t('预演样本结果', 'Dry-Run Sample Rows')} (${dryRows.length})</div>` +
         `<div class="ns-table-wrap"><table class="ns-table"><thead><tr>${cols.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>` +
         dryRows.map((r) => `<tr>${cols.map((k) => `<td>${esc(r[k] == null ? '' : r[k])}</td>`).join('')}</tr>`).join('') +
         '</tbody></table></div>';
@@ -546,8 +598,16 @@
     let resultHtml = '';
     if (status === 'EXECUTED' && pa.result) {
       const r = pa.result;
-      const link = r.url ? `<a href="${esc(safeHref(r.url))}" target="_blank" rel="noopener" style="color:var(--blue);font-weight:600;margin-left:8px;">${t('查看记录 ↗', 'Open Record ↗')}</a>` : '';
-      resultHtml = `<div style="margin-top:8px;font-size:12px;color:var(--forest);font-weight:600;">✓ ${t('执行结果', 'Result')}: ${esc(r.recordType ? `${r.recordType} #${r.recordId}` : (r.searchId ? `Search ${r.searchId}` : (r.fileName || JSON.stringify(r))))}${link}</div>`;
+      const link = r.url ? `<a href="${esc(safeHref(r.url))}" target="_blank" rel="noopener" class="ns-action-link">${t('查看记录 ↗', 'Open Record ↗')}</a>` : '';
+      resultHtml = `<div class="ns-action-ok">✓ ${t('执行结果', 'Result')}: ${esc(r.recordType ? `${r.recordType} #${r.recordId}` : (r.searchId ? `Search ${r.searchId}` : (r.fileName || JSON.stringify(r))))}${link}</div>`;
+    } else if (status === 'FAILED') {
+      const errText = (pa.result && (pa.result.error || pa.result.message)) || t('执行失败，请检查必填字段或 NetSuite 权限。', 'Execution failed. Please check required fields or permissions.');
+      const retryPrompt = t(
+        `刚才执行「${prev.title || pa.action_type}」失败，报错：${errText}。请检查字段（如 header fields 与 item sublists、location、subsidiary、price/rate 等）并帮我重新生成修正后的草稿。`,
+        `Executing "${prev.title || pa.action_type}" failed with error: ${errText}. Please inspect the fields (header fields vs item sublists, location, subsidiary, price/rate) and propose a corrected draft.`
+      );
+      resultHtml = `<div class="ns-action-err"><div>✕ ${t('执行失败', 'Failed')}: ${esc(errText)}</div>` +
+        `<div class="ns-action-btns" style="margin-top:8px;"><button type="button" class="ns-btn-ghost" style="flex:0;" data-action="quick-opt" data-text="${esc(retryPrompt)}">↻ ${t('让 AI 根据报错修正草稿', 'Ask AI to fix draft')}</button></div></div>`;
     }
 
     return `<div class="ns-action-card${cls}">
@@ -557,12 +617,13 @@
       </div>
       <div class="ns-action-summary">${esc(prev.summary || `${pa.action_type} · ${pa.target_type}`)}</div>
       ${diffHtml}
+      ${sublistHtml}
       ${sampleHtml}
       ${resultHtml}
       ${status === 'PENDING' ? `<div class="ns-action-btns">
-        <button type="button" class="ns-btn-forest" data-action="confirm-pa" data-id="${esc(pa.id)}">✓ ${t('确认执行', 'Approve & Execute')}</button>
-        <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="reject-pa" data-id="${esc(pa.id)}">${t('取消', 'Reject')}</button>
-        <span style="font-size:11px;color:var(--muted);">${t('两阶段人工确认保护，不绕过 NetSuite 权限', 'Two-stage human approval required')}</span>
+        <button type="button" class="ns-btn-forest" data-action="confirm-pa" data-id="${esc(pa.id)}"${isConfirming ? ' disabled' : ''}>${isConfirming ? t('执行中…', 'Executing…') : `✓ ${t('确认执行', 'Approve & Execute')}`}</button>
+        <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="reject-pa" data-id="${esc(pa.id)}"${isConfirming ? ' disabled' : ''}>${t('取消', 'Reject')}</button>
+        <span class="ns-action-hint">${t('两阶段人工确认保护，不绕过 NetSuite 权限', 'Two-stage human approval required')}</span>
       </div>` : ''}
     </div>`;
   }
@@ -792,8 +853,7 @@
     }
 
     const isDrawer = BOOT.mode === 'drawer';
-    const chartTheme = isDrawer ? 'dark' : 'light';
-    const chartsHtml = charts.map((ch) => `<div class="ns-chart-card">${window.AskNsCharts ? window.AskNsCharts.renderChart(ch, { theme: chartTheme }) : ''}</div>`).join('');
+    const chartsHtml = charts.map((ch) => `<div class="ns-chart-card">${window.AskNsCharts ? window.AskNsCharts.renderChart(ch, { theme: 'dark' }) : ''}</div>`).join('');
 
     const headerHtml = isDrawer
       ? `<div class="ns-canvas-hd">
@@ -882,7 +942,7 @@
           <h2>🛠 ${t('Ask NetSuite 管理配置中心', 'Ask NetSuite Admin Console')}</h2>
           <button type="button" class="ns-icon-btn" data-action="close-modal">✕</button>
         </div>
-        <div class="ns-tabs" style="padding:0 18px;margin:0;background:#FAF7F4;">
+        <div class="ns-tabs" style="padding:0 18px;margin:0;background:rgba(14,35,48,0.45);">
           <button type="button" class="ns-tab${tab === 'providers' ? ' active' : ''}" data-action="admin-tab" data-tab="providers">${t('1. 模型与外部 API 配置', '1. LLM & External APIs')}</button>
           <button type="button" class="ns-tab${tab === 'policies' ? ' active' : ''}" data-action="admin-tab" data-tab="policies">${t('2. 角色权限策略', '2. Role Policies')}</button>
           <button type="button" class="ns-tab${tab === 'kb' ? ' active' : ''}" data-action="admin-tab" data-tab="kb">${t('3. 知识库管理', '3. Knowledge Base')}</button>
@@ -927,7 +987,7 @@
       </tbody></table></div>
     </div>
 
-    ${ep ? `<div class="ns-card-box" style="background:#FFFFFF;border-color:var(--accent);">
+    ${ep ? `<div class="ns-card-box" style="background:rgba(12,26,35,0.9);border-color:rgba(224,90,71,0.55);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <strong>${ep.id ? t('编辑模型配置', 'Edit Provider') : t('新增模型配置', 'New Provider')}</strong>
         <button type="button" class="ns-icon-btn" data-action="adm-cancel-provider">✕</button>
@@ -990,7 +1050,7 @@
         <td><button type="button" class="ns-icon-btn" data-action="adm-edit-policy" data-id="${esc(p.id)}">${t('编辑', 'Edit')}</button></td>
       </tr>`).join('')}
     </tbody></table></div>
-    ${ep ? `<div class="ns-card-box" style="margin-top:12px;background:#fff;">
+    ${ep ? `<div class="ns-card-box" style="margin-top:12px;background:rgba(12,26,35,0.9);">
       <strong>${t('编辑角色策略', 'Edit Role Policy')}: ${esc(ep.role_id)}</strong>
       <div class="ns-form-grid" style="margin-top:8px;">
         <div class="ns-field"><label>${t('显示名称', 'Role Name')}</label><input id="pol-name" type="text" value="${esc(ep.role_name)}" /></div>
@@ -1021,7 +1081,7 @@
         <td><button type="button" class="ns-icon-btn" data-action="adm-del-kb" data-id="${esc(d.id)}">${t('删除', 'Del')}</button></td>
       </tr>`).join('')}
     </tbody></table></div>
-    ${ek ? `<div class="ns-card-box" style="margin-top:12px;background:#fff;">
+    ${ek ? `<div class="ns-card-box" style="margin-top:12px;background:rgba(12,26,35,0.9);">
       <div class="ns-form-grid">
         <div class="ns-field"><label>${t('标题', 'Title')}</label><input id="kb-title" type="text" value="${esc(ek.title || '')}" /></div>
         <div class="ns-field"><label>${t('分类', 'Category')}</label><input id="kb-cat" type="text" value="${esc(ek.category || 'SOP')}" /></div>

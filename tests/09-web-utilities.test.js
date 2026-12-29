@@ -69,13 +69,19 @@ test('askns-charts renders bar, line, and pie SVGs in light and dark themes and 
   }
 });
 
-test('askns-styles.css keeps drawer Canvas in Dark Redwood theme without forcing color-scheme: light', () => {
+test('askns-styles.css applies Dark Redwood theme globally across Workbench and drawer Canvas', () => {
   const fs = require('node:fs');
   const css = fs.readFileSync(path.join(webDir, 'askns-styles.css'), 'utf8');
+  const htmlBodyMatch = css.match(/html,\s*body\s*\{([^}]*)\}/);
+  assert.ok(htmlBodyMatch && htmlBodyMatch[1].includes('color-scheme: dark;'), 'html, body must use color-scheme: dark');
   const match = css.match(/body\.mode-drawer\s+\.ns-canvas-pane\s*\{([^}]*)\}/);
   assert.ok(match, 'body.mode-drawer .ns-canvas-pane rule must exist');
   assert.ok(match[1].includes('color-scheme: dark;'), 'drawer Canvas must use color-scheme: dark');
   assert.ok(!match[1].includes('color-scheme: light'), 'drawer Canvas must not force color-scheme: light');
+  const nonPrintCss = css.split('@media print')[0];
+  assert.equal(nonPrintCss.includes('#FBF9F8'), false, 'Workbench CSS must not retain light beige #FBF9F8');
+  assert.equal(nonPrintCss.includes('#FAF7F4'), false, 'Workbench CSS must not retain light beige #FAF7F4');
+  assert.equal(nonPrintCss.includes('body.mode-drawer .ns-action-card,\nbody.mode-drawer .ns-sdf-card { color: #161513; }'), false, 'Must not force dark text on action/SDF cards');
 });
 
 test('web JS files pass node --check syntax validation', () => {

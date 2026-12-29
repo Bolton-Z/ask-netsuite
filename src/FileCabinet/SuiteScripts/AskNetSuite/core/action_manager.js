@@ -153,29 +153,148 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
     return pa;
   }
 
-  function applyFieldsAndSublists(rec, fields, sublists) {
-    for (const [k, v] of Object.entries(fields || {})) {
-      if (k === 'inventorydetail') continue;
-      rec.setValue({ fieldId: k, value: v });
+  const SUBLIST_KEY_MAP = {
+    item: 'item',
+    items: 'item',
+    line: 'line',
+    lines: 'line',
+    expense: 'expense',
+    expenses: 'expense',
+    inventory: 'inventory'
+  };
+
+  const BODY_ORDER = ['customform', 'entity', 'subsidiary', 'trandate', 'currency', 'location', 'department', 'class', 'terms', 'memo'];
+  const LINE_ORDER = ['item', 'quantity', 'units', 'price', 'rate', 'amount', 'location', 'taxcode', 'description', 'memo', 'department', 'class'];
+  const DATE_FIELDS = new Set(['trandate', 'duedate', 'shipdate', 'expectedclosedate', 'startdate', 'enddate', 'saleseffectivedate']);
+  const NUMERIC_FIELDS = new Set(['customform', 'entity', 'subsidiary', 'currency', 'location', 'department', 'class', 'terms', 'item', 'quantity', 'units', 'price', 'rate', 'amount', 'taxcode']);
+
+  function safeParseJsonObj(val, fb) {
+    if (val === null || val === undefined) return fb;
+    if (typeof val === 'object') return val;
+    if (typeof val === 'string') {
+      const t = val.trim();
+      if (t.startsWith('{') || t.startsWith('[')) {
+        try { return JSON.parse(t); } catch (_) { return fb; }
+      }
     }
-    for (const [sublistId, lines] of Object.entries(sublists || {})) {
+    return fb;
+  }
+
+  function isPlainObject(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
+  }
+
+  function normalizeFieldsAndSublists(rawFields, rawSublists) {
+    const parsedFields = safeParseJsonObj(rawFields, {});
+    const parsedSublists = safeParseJsonObj(rawSublists, {});
+    const fields = {};
+    const sublists = {};
+
+    if (isPlainObject(parsedSublists)) {
+      for (const [sk, sv] of Object.entries(parsedSublists)) {
+        const mapped = SUBLIST_KEY_MAP[String(sk).toLowerCase()] || sk;
+        const val = safeParseJsonObj(sv, sv);
+        if (Array.isArray(val) && val.length > 0) {
+          sublists[mapped] = (sublists[mapped] || []).concat(val);
+        } else if (isPlainObject(val)) {
+          sublists[mapped] = (sublists[mapped] || []).concat([val]);
+        }
+      }
+    }
+
+    if (isPlainObject(parsedFields)) {
+      for (const [k, v] of Object.entries(parsedFields)) {
+        const mapped = SUBLIST_KEY_MAP[String(k).toLowerCase()];
+        if (mapped) {
+          const maybeParsed = safeParseJsonObj(v, v);
+          if (Array.isArray(maybeParsed)) {
+            sublists[mapped] = (sublists[mapped] || []).concat(maybeParsed);
+            continue;
+          }
+          if (isPlainObject(maybeParsed)) {
+            sublists[mapped] = (sublists[mapped] || []).concat([maybeParsed]);
+            continue;
+          }
+        }
+        fields[k] = v;
+      }
+    }
+
+    return { fields, sublists };
+  }
+
+  function sortKeysByOrder(obj, priority) {
+    const keys = Object.keys(obj || {});
+    return keys.sort((a, b) => {
+      const ia = priority.indexOf(String(a).toLowerCase());
+      const ib = priority.indexOf(String(b).toLowerCase());
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return 0;
+    });
+  }
+
+  function coerceFieldValue(fieldId, val) {
+    const k = String(fieldId || '').toLowerCase();
+    if (DATE_FIELDS.has(k) && typeof val === 'string') {
+      const m = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    }
+    if (NUMERIC_FIELDS.has(k) && typeof val === 'string' && /^-?\d+(?:\.\d+)?$/.test(val.trim())) {
+      return Number(val.trim());
+    }
+    return val;
+  }
+
+  function applyFieldsAndSublists(rec, rawFields, rawSublists) {
+    const { fields, sublists } = normalizeFieldsAndSublists(rawFields, rawSublists);
+
+    for (const k of sortKeysByOrder(fields, BODY_ORDER)) {
+      if (k === 'inventorydetail') continue;
+      const rawVal = fields[k];
+      if (rawVal === null || rawVal === undefined) continue;
+      const val = coerceFieldValue(k, rawVal);
+      if (String(k).toLowerCase() === 'subsidiary') {
+        try {
+          const cur = rec.getValue({ fieldId: 'subsidiary' });
+          if (cur !== null && cur !== undefined && String(cur) === String(val)) continue;
+        } catch (_) {}
+      }
+      rec.setValue({ fieldId: k, value: val });
+    }
+
+    for (const [sublistId, lines] of Object.entries(sublists)) {
       if (!Array.isArray(lines)) continue;
       for (const lineSpec of lines) {
+        if (!lineSpec || typeof lineSpec !== 'object') continue;
         if (lineSpec.op === 'remove' && lineSpec.line !== undefined) {
           rec.removeLine({ sublistId, line: Number(lineSpec.line) });
         } else if (lineSpec.op === 'update' && lineSpec.line !== undefined) {
           rec.selectLine({ sublistId, line: Number(lineSpec.line) });
-          for (const [fk, fv] of Object.entries(lineSpec.values || {})) {
+          const valsObj = Object.assign({}, lineSpec.values || {});
+          if (String(sublistId).toLowerCase() === 'item' && valsObj.rate !== undefined && valsObj.rate !== null && valsObj.price === undefined) {
+            valsObj.price = -1;
+          }
+          for (const fk of sortKeysByOrder(valsObj, LINE_ORDER)) {
             if (fk === 'inventorydetail') throw Object.assign(new Error('inventorydetail is unsupported in v1'), { code: 'UNSUPPORTED_OPERATION' });
-            rec.setCurrentSublistValue({ sublistId, fieldId: fk, value: fv });
+            const fv = valsObj[fk];
+            if (fv === null || fv === undefined) continue;
+            rec.setCurrentSublistValue({ sublistId, fieldId: fk, value: coerceFieldValue(fk, fv) });
           }
           rec.commitLine({ sublistId });
         } else {
           rec.selectNewLine({ sublistId });
-          for (const [fk, fv] of Object.entries(lineSpec.values || lineSpec)) {
+          const valsObj = Object.assign({}, lineSpec.values || lineSpec);
+          if (String(sublistId).toLowerCase() === 'item' && valsObj.rate !== undefined && valsObj.rate !== null && valsObj.price === undefined) {
+            valsObj.price = -1;
+          }
+          for (const fk of sortKeysByOrder(valsObj, LINE_ORDER)) {
             if (fk === 'op' || fk === 'line') continue;
             if (fk === 'inventorydetail') throw Object.assign(new Error('inventorydetail is unsupported in v1'), { code: 'UNSUPPORTED_OPERATION' });
-            rec.setCurrentSublistValue({ sublistId, fieldId: fk, value: fv });
+            const fv = valsObj[fk];
+            if (fv === null || fv === undefined) continue;
+            rec.setCurrentSublistValue({ sublistId, fieldId: fk, value: coerceFieldValue(fk, fv) });
           }
           rec.commitLine({ sublistId });
         }
@@ -194,15 +313,22 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
       throw err;
     }
     if (pa.status !== 'PENDING') {
-      const err = new Error(`Action already ${pa.status}`);
+      const detail = pa.result && pa.result.error ? `: ${pa.result.error}` : '';
+      const err = new Error(`Action already ${pa.status}${detail}`);
       err.code = 'INVALID_STATE';
+      err.actionStatus = pa.status;
+      err.actionResult = pa.result || null;
       throw err;
     }
     if (pa.expires_at && new Date(pa.expires_at).getTime() < Date.now()) {
+      const expRes = { error: 'Pending action has expired', code: 'ACTION_EXPIRED' };
       rec.setValue({ fieldId: 'custrecord_askns_pa_status', value: 'EXPIRED' });
+      rec.setValue({ fieldId: 'custrecord_askns_pa_result', value: JSON.stringify(expRes) });
       rec.save();
       const err = new Error('Pending action has expired');
       err.code = 'ACTION_EXPIRED';
+      err.actionStatus = 'EXPIRED';
+      err.actionResult = expRes;
       throw err;
     }
 
@@ -309,18 +435,21 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
       });
       return { id: pa.id, status: 'EXECUTED', result: execResult };
     } catch (e) {
+      const errObj = { error: e.message || String(e), code: e.name || e.code || 'EXEC_ERROR' };
       rec.setValue({ fieldId: 'custrecord_askns_pa_status', value: 'FAILED' });
-      rec.setValue({ fieldId: 'custrecord_askns_pa_result', value: JSON.stringify({ error: e.message }) });
+      rec.setValue({ fieldId: 'custrecord_askns_pa_result', value: JSON.stringify(errObj) });
       rec.save();
       writeAuditLog({
         user_id: currentUser.id,
         role_id: currentUser.roleId || currentUser.role,
         subsidiary_id: currentUser.subsidiary,
         action_type: pa.action_type,
-        summary: `Failed ${pa.action_type}: ${e.message}`,
+        summary: `Failed ${pa.action_type}: ${errObj.error}`,
         target_ref: pa.target_type,
         status: 'FAILED'
       });
+      e.actionStatus = 'FAILED';
+      e.actionResult = errObj;
       throw e;
     }
   }
@@ -351,6 +480,7 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
     ALLOWED_RECORD_TYPES,
     ALLOWED_TRANSFORMS,
     isAllowedRecordType,
+    normalizeFieldsAndSublists,
     writeAuditLog,
     listAuditLogs,
     createPendingAction,

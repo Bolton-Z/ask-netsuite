@@ -15,7 +15,10 @@ define([
   function errResponse(err, lang) {
     const code = err.code || err.name || 'ERROR';
     const status = code === 'FORBIDDEN' ? 403 : (code === 'RATE_LIMIT' ? 429 : (code === 'NOT_FOUND' ? 404 : 400));
-    return { ok: false, apiVersion: '1.0', status, error: { code, message: err.message || i18n.t(lang, 'error') } };
+    const error = { code, message: err.message || i18n.t(lang, 'error') };
+    if (err.actionStatus) error.actionStatus = err.actionStatus;
+    if (err.actionResult !== undefined) error.actionResult = err.actionResult;
+    return { ok: false, apiVersion: '1.0', status, error };
   }
 
   function handleRequest(rawBody) {

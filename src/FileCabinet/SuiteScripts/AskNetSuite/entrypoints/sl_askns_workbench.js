@@ -100,7 +100,7 @@ define([
       }
       ctx.response.write(
         '<!doctype html><html><head><meta charset="utf-8"><title>Ask NetSuite</title></head>' +
-        '<body style="font-family:sans-serif;background:#FBF9F8;color:#161513;padding:32px;">' +
+        '<body style="font-family:sans-serif;background:#0E2330;color:#EEF3F6;padding:32px;">' +
         '<h2>Ask NetSuite failed to load web assets</h2>' +
         '<p>Verify File Cabinet folder <code>/SuiteScripts/AskNetSuite/web/</code> is deployed.</p>' +
         `<pre>${String(err.message || err).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</pre>` +

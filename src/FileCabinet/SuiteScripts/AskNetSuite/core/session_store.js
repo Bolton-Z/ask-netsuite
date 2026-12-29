@@ -101,6 +101,26 @@ define(['N/record', 'N/search', 'N/log'], (record, search, log) => {
       log.debug('getSession messages skipped', e.message);
     }
     messages.sort((a, b) => Number(a.id) - Number(b.id));
+    for (const m of messages) {
+      if (m.pendingAction && m.pendingAction.id && typeof search.lookupFields === 'function') {
+        try {
+          const live = search.lookupFields({
+            type: 'customrecord_askns_pending_act',
+            id: m.pendingAction.id,
+            columns: ['custrecord_askns_pa_status', 'custrecord_askns_pa_result']
+          });
+          if (live && live.custrecord_askns_pa_status) {
+            m.pendingAction.status = String(live.custrecord_askns_pa_status);
+          }
+          if (live && live.custrecord_askns_pa_result) {
+            const parsedRes = safeJsonParse(live.custrecord_askns_pa_result, null);
+            if (parsedRes !== null) m.pendingAction.result = parsedRes;
+          }
+        } catch (e) {
+          log.debug('pendingAction hydration skipped', { id: m.pendingAction.id, error: e.message });
+        }
+      }
+    }
     return { session, messages };
   }
 

@@ -190,6 +190,37 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.equal(addedCust.length, 1);
   assert.ok(addedCust[0].defaultValue.includes('ABC英语教学中心'));
 
+  // Newly added record types render even when saved settings contain legacy 8-type list
+  const cfg = loader.load('core/config_service');
+  const origGetSettings = cfg.getSettings;
+  cfg.getSettings = () => Object.assign({}, origGetSettings(), {
+    drawer_enabled: true,
+    drawer_record_types: ['salesorder', 'purchaseorder', 'invoice', 'vendorbill', 'customer', 'vendor', 'item', 'journalentry']
+  });
+  for (const [rt, fld, val] of [['itemfulfillment', 'tranid', 'IF001'], ['estimate', 'tranid', 'EST001'], ['inventoryitem', 'displayname', 'Server X']]) {
+    const out = [];
+    ue.beforeLoad({
+      type: 'view',
+      UserEventType: { VIEW: 'view', EDIT: 'edit', CREATE: 'create' },
+      newRecord: {
+        type: rt,
+        id: 2001,
+        getValue: ({ fieldId }) => (fieldId === fld ? val : ''),
+        getText: () => ''
+      },
+      form: {
+        addField: (opts) => {
+          const f = { ...opts, defaultValue: '' };
+          out.push(f);
+          return f;
+        }
+      }
+    });
+    assert.equal(out.length, 1, `UE drawer must render on ${rt} even with legacy 8-type list`);
+    assert.ok(out[0].defaultValue.includes(val), `UE drawer title should include ${val} on ${rt}`);
+  }
+  cfg.getSettings = origGetSettings;
+
   // Unconfigured role should NOT inject drawer
   const guest = env.state.users.find((u) => u.roleId === 'customrole_unconfigured');
   env.setCurrentUser(guest);

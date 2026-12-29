@@ -58,9 +58,13 @@ define([
       if (!rolePolicy.can_access) return;
 
       const recType = String(ctx.newRecord.type || '').toLowerCase();
+      const LEGACY_DRAWER_DEFAULT = ['salesorder', 'purchaseorder', 'invoice', 'vendorbill', 'customer', 'vendor', 'item', 'journalentry'];
       if (Array.isArray(settings.drawer_record_types) && settings.drawer_record_types.length > 0) {
-        const allowList = settings.drawer_record_types.map((r) => String(r).toLowerCase());
-        if (!allowList.includes(recType)) return;
+        const allowList = settings.drawer_record_types.map((r) => String(r).toLowerCase().trim()).filter(Boolean);
+        const isWildcard = allowList.includes('*') || allowList.includes('all');
+        const isLegacyDefault = allowList.length === LEGACY_DRAWER_DEFAULT.length
+          && LEGACY_DRAWER_DEFAULT.every((t) => allowList.includes(t));
+        if (!isWildcard && !isLegacyDefault && !allowList.includes(recType)) return;
       }
 
       const recId = ctx.newRecord.id ? String(ctx.newRecord.id) : '';
@@ -74,10 +78,17 @@ define([
         } catch (_) {}
         return '';
       };
-      if (recType === 'customer' || recType === 'vendor') {
+      if (recType === 'customer' || recType === 'vendor' || recType === 'contact' || recType === 'employee') {
         entityName = readField('getValue', 'companyname')
           || readField('getValue', 'altname')
           || readField('getValue', 'entityid');
+      } else if (/item$/.test(recType)) {
+        entityName = readField('getValue', 'displayname')
+          || readField('getValue', 'itemid');
+      } else if (recType === 'supportcase') {
+        tranId = readField('getValue', 'casenumber');
+        entityName = readField('getValue', 'title')
+          || readField('getText', 'company');
       } else {
         tranId = readField('getValue', 'tranid');
         entityName = readField('getText', 'entity')
