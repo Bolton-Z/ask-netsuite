@@ -264,6 +264,16 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
       rec.setValue({ fieldId: k, value: val });
     }
 
+    let effectiveHeaderLocation = null;
+    if (fields.location !== undefined && fields.location !== null && fields.location !== '') {
+      effectiveHeaderLocation = coerceFieldValue('location', fields.location);
+    } else {
+      try {
+        const curLoc = rec.getValue({ fieldId: 'location' });
+        if (curLoc !== undefined && curLoc !== null && curLoc !== '') effectiveHeaderLocation = curLoc;
+      } catch (_) {}
+    }
+
     for (const [sublistId, lines] of Object.entries(sublists)) {
       if (!Array.isArray(lines)) continue;
       for (const lineSpec of lines) {
@@ -295,6 +305,23 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
             const fv = valsObj[fk];
             if (fv === null || fv === undefined) continue;
             rec.setCurrentSublistValue({ sublistId, fieldId: fk, value: coerceFieldValue(fk, fv) });
+          }
+          if (
+            String(sublistId).toLowerCase() === 'item'
+            && effectiveHeaderLocation !== null
+            && (valsObj.location === undefined || valsObj.location === null || valsObj.location === '')
+          ) {
+            let lineLoc = null;
+            try {
+              lineLoc = rec.getCurrentSublistValue({ sublistId, fieldId: 'location' });
+            } catch (_) {
+              lineLoc = null;
+            }
+            if (lineLoc === null || lineLoc === undefined || lineLoc === '') {
+              try {
+                rec.setCurrentSublistValue({ sublistId, fieldId: 'location', value: effectiveHeaderLocation });
+              } catch (_) {}
+            }
           }
           rec.commitLine({ sublistId });
         }
@@ -481,6 +508,7 @@ define(['N/record', 'N/search', 'N/file', 'N/https', 'N/runtime', 'N/url', 'N/lo
     ALLOWED_TRANSFORMS,
     isAllowedRecordType,
     normalizeFieldsAndSublists,
+    coerceFieldValue,
     writeAuditLog,
     listAuditLogs,
     createPendingAction,

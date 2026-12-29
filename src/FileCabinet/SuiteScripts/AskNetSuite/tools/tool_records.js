@@ -37,6 +37,96 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     };
   }
 
+  const PROBE_TXN_TYPES = new Set([
+    'salesorder', 'purchaseorder', 'invoice', 'vendorbill', 'cashsale', 'estimate', 'inventorytransfer'
+  ]);
+
+  function coerceOptionId(val) {
+    const s = String(val);
+    return /^\d+$/.test(s) ? Number(s) : val;
+  }
+
+  function probeTransactionDefaults(recType, fields) {
+    const autoFilledDefaults = [];
+    const availableLocations = [];
+    const fieldLabels = {};
+    if (!PROBE_TXN_TYPES.has(recType)) {
+      return { autoFilledDefaults, availableLocations, fieldLabels };
+    }
+    const hasEntity = fields.entity !== undefined && fields.entity !== null && fields.entity !== '';
+    const hasSub = fields.subsidiary !== undefined && fields.subsidiary !== null && fields.subsidiary !== '';
+    if (!hasEntity && !hasSub) {
+      return { autoFilledDefaults, availableLocations, fieldLabels };
+    }
+
+    try {
+      const probe = record.create({ type: recType, isDynamic: true });
+      if (fields.customform !== undefined && fields.customform !== null && fields.customform !== '') {
+        try {
+          probe.setValue({ fieldId: 'customform', value: actionManager.coerceFieldValue ? actionManager.coerceFieldValue('customform', fields.customform) : fields.customform });
+        } catch (_) {}
+      }
+      if (hasEntity) {
+        probe.setValue({ fieldId: 'entity', value: actionManager.coerceFieldValue ? actionManager.coerceFieldValue('entity', fields.entity) : fields.entity });
+      }
+      if (hasSub) {
+        try {
+          const nextSub = actionManager.coerceFieldValue ? actionManager.coerceFieldValue('subsidiary', fields.subsidiary) : fields.subsidiary;
+          const curSub = probe.getValue({ fieldId: 'subsidiary' });
+          if (curSub === null || curSub === undefined || String(curSub) !== String(nextSub)) {
+            probe.setValue({ fieldId: 'subsidiary', value: nextSub });
+          }
+        } catch (_) {}
+      }
+
+      for (const f of ['location', 'department', 'class']) {
+        const fld = typeof probe.getField === 'function' ? probe.getField({ fieldId: f }) : null;
+        const rawOpts = fld && typeof fld.getSelectOptions === 'function' ? (fld.getSelectOptions() || []) : [];
+        const opts = rawOpts.filter((o) => o && o.value !== '' && o.value !== null && o.value !== undefined);
+
+        if (f === 'location') {
+          for (const o of opts.slice(0, 15)) {
+            availableLocations.push({ id: coerceOptionId(o.value), name: String(o.text || o.value) });
+          }
+        }
+
+        const provided = fields[f];
+        if (provided !== undefined && provided !== null && provided !== '') {
+          const providedStr = String(provided).trim();
+          const isNumeric = /^\d+$/.test(providedStr);
+          if (isNumeric) {
+            const matchById = opts.find((o) => String(o.value) === providedStr);
+            if (matchById) fieldLabels[f] = String(matchById.text || matchById.value);
+          } else {
+            const lower = providedStr.toLowerCase();
+            const matchExact = opts.find((o) => String(o.text || '').trim().toLowerCase() === lower);
+            const matchPartial = matchExact || opts.find((o) => String(o.text || '').toLowerCase().includes(lower) || lower.includes(String(o.text || '').trim().toLowerCase()));
+            if (matchPartial) {
+              fields[f] = coerceOptionId(matchPartial.value);
+              fieldLabels[f] = String(matchPartial.text || matchPartial.value);
+            }
+          }
+          continue;
+        }
+
+        let curVal = null;
+        try { curVal = probe.getValue({ fieldId: f }); } catch (_) {}
+        const isMissing = curVal === null || curVal === undefined || curVal === '';
+        const shouldFill = Boolean(fld && fld.isMandatory) || (f === 'location' && recType === 'salesorder');
+        if (isMissing && shouldFill && opts.length > 0) {
+          const val = coerceOptionId(opts[0].value);
+          const label = String(opts[0].text || opts[0].value);
+          fields[f] = val;
+          fieldLabels[f] = label;
+          autoFilledDefaults.push({ field: f, value: val, label });
+        }
+      }
+    } catch (_) {
+      // Never block approval card creation if dynamic probe fails
+    }
+    return { autoFilledDefaults, availableLocations, fieldLabels };
+  }
+
   function proposeCreateRecord(args, ctx) {
     if (!ctx.rolePolicy.can_write_records) {
       return { ok: false, code: 'FORBIDDEN', error: '当前角色未开启单据创建权限' };
@@ -54,7 +144,17 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     const normalized = actionManager.normalizeFieldsAndSublists(args.fields, args.sublists);
     const fields = normalized.fields;
     const sublists = normalized.sublists;
-    const changes = Object.entries(fields).map(([k, v]) => ({ field: k, before: null, after: v }));
+    const probeResult = probeTransactionDefaults(recType, fields);
+    const changes = Object.entries(fields).map(([k, v]) => ({
+      field: k,
+      before: null,
+      after: probeResult.fieldLabels[k] ? `${v} (${probeResult.fieldLabels[k]})` : v
+    }));
+    let summary = args.summary || `创建一条 ${recType} 记录`;
+    if (probeResult.autoFilledDefaults.length > 0) {
+      const note = probeResult.autoFilledDefaults.map((d) => `${d.field}=${d.label}(#${d.value})`).join('、');
+      summary = `${summary}（已自动预选该子公司可用字段：${note}；如需更换请告知）`;
+    }
     const pa = actionManager.createPendingAction({
       currentUser: ctx.currentUser,
       sessionId: ctx.sessionId,
@@ -62,13 +162,16 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
       targetType: recType,
       preview: {
         title: `新建 ${recType.toUpperCase()} 单据草稿`,
-        summary: args.summary || `创建一条 ${recType} 记录`,
+        summary,
         changes,
         sublists
       },
       payload: { recordType: recType, fields, sublists }
     });
-    return { ok: true, pendingAction: pa };
+    const out = { ok: true, pendingAction: pa };
+    if (probeResult.autoFilledDefaults.length > 0) out.autoFilledDefaults = probeResult.autoFilledDefaults;
+    if (probeResult.availableLocations.length > 0) out.availableLocations = probeResult.availableLocations;
+    return out;
   }
 
   function proposeTransformRecord(args, ctx) {

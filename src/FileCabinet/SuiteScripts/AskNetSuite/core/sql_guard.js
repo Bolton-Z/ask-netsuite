@@ -36,6 +36,54 @@ define([], () => {
     return out;
   }
 
+  function transformOutsideStrings(sql, transformChunk) {
+    let out = '';
+    let i = 0;
+    let buf = '';
+    while (i < sql.length) {
+      if (sql[i] === "'") {
+        if (buf) {
+          out += transformChunk(buf);
+          buf = '';
+        }
+        let lit = sql[i++];
+        while (i < sql.length) {
+          if (sql[i] === "'" && sql[i + 1] === "'") {
+            lit += "''";
+            i += 2;
+            continue;
+          }
+          lit += sql[i];
+          if (sql[i++] === "'") break;
+        }
+        out += lit;
+        continue;
+      }
+      buf += sql[i++];
+    }
+    if (buf) out += transformChunk(buf);
+    return out;
+  }
+
+  function rewriteSuiteQlCompatibility(sql, maxRows = 200) {
+    const cap = Math.min(500, Math.max(1, Number(maxRows || 200)));
+    let rewritten = transformOutsideStrings(String(sql || ''), (chunk) => chunk
+      .replace(/\bIS\s+NOT\s+FALSE\b/gi, "!= 'F'")
+      .replace(/\bIS\s+NOT\s+TRUE\b/gi, "!= 'T'")
+      .replace(/\bIS\s+FALSE\b/gi, "= 'F'")
+      .replace(/\bIS\s+TRUE\b/gi, "= 'T'")
+      .replace(/(=|!=|<>)\s*FALSE\b/gi, "$1 'F'")
+      .replace(/(=|!=|<>)\s*TRUE\b/gi, "$1 'T'"));
+
+    const trailingScan = stripCommentsAndStrings(rewritten);
+    const limitMatch = trailingScan.match(/\s+LIMIT\s+(\d+)(?:\s+OFFSET\s+\d+)?\s*$/i);
+    if (limitMatch) {
+      const requested = Math.min(cap, Math.max(1, Number(limitMatch[1])));
+      rewritten = rewritten.replace(/\s+LIMIT\s+\d+(?:\s+OFFSET\s+\d+)?\s*$/i, ` FETCH FIRST ${requested} ROWS ONLY`);
+    }
+    return rewritten.trim();
+  }
+
   function validateAndNormalizeSql(rawSql, options = {}) {
     const maxRows = Math.min(500, Math.max(1, Number(options.maxRows || 200)));
     const original = String(rawSql || '').trim();
@@ -60,12 +108,17 @@ define([], () => {
       return { ok: false, code: 'FORBIDDEN_SQL_KEYWORD', error: 'Forbidden write/DDL keyword detected in SuiteQL query' };
     }
 
-    let normalized = withoutTrailingSemi;
-    if (!/\bFETCH\s+FIRST\s+\d+\s+ROWS?\s+ONLY\b/i.test(scanText) && !/\bROWNUM\b/i.test(scanText)) {
+    let normalized = rewriteSuiteQlCompatibility(withoutTrailingSemi, maxRows);
+    const normalizedScan = stripCommentsAndStrings(normalized);
+    if (
+      !/\bFETCH\s+(?:FIRST|NEXT)\s+\d+\s+ROWS?\s+ONLY\b/i.test(normalizedScan)
+      && !/\bROWNUM\b/i.test(normalizedScan)
+      && !/\bSELECT\s+TOP\s+\d+\b/i.test(normalizedScan)
+    ) {
       normalized = `${normalized} FETCH FIRST ${maxRows} ROWS ONLY`;
     }
     return { ok: true, sql: normalized, maxRows };
   }
 
-  return { validateAndNormalizeSql };
+  return { validateAndNormalizeSql, rewriteSuiteQlCompatibility };
 });

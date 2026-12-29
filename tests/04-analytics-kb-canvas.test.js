@@ -195,3 +195,64 @@ test('buildAutoCanvasFromQuery prefers tranid over id and formats readable KPI/c
   assert.equal(c.kpis[2].sub, 'Max (total)');
 });
 
+test('sql_guard rewrites FALSE/TRUE to F/T and trailing LIMIT to FETCH FIRST outside string literals', () => {
+  const { sqlGuard } = setup();
+  const rw = sqlGuard.validateAndNormalizeSql('SELECT id, name FROM location WHERE isinactive = FALSE LIMIT 10');
+  assert.equal(rw.ok, true);
+  assert.equal(rw.sql, "SELECT id, name FROM location WHERE isinactive = 'F' FETCH FIRST 10 ROWS ONLY");
+
+  const isBool = sqlGuard.validateAndNormalizeSql('SELECT id FROM location WHERE isinactive IS NOT TRUE AND active IS TRUE');
+  assert.equal(isBool.ok, true);
+  assert.ok(isBool.sql.includes("isinactive != 'T'"));
+  assert.ok(isBool.sql.includes("active = 'T'"));
+
+  const keepLit = sqlGuard.validateAndNormalizeSql("SELECT id FROM transaction WHERE memo = 'status = FALSE LIMIT 5'");
+  assert.equal(keepLit.ok, true);
+  assert.ok(keepLit.sql.includes("'status = FALSE LIMIT 5'"));
+  assert.ok(keepLit.sql.endsWith('FETCH FIRST 200 ROWS ONLY'));
+});
+
+test('runSuiteQl retries once without FETCH FIRST on near: FETCH syntax error', () => {
+  const { env, analytics } = setup();
+  const origRun = env.modules['N/query'].runSuiteQL;
+  const seen = [];
+  env.modules['N/query'].runSuiteQL = ({ query }) => {
+    seen.push(query);
+    if (seen.length === 1) {
+      const err = new Error(`Failed to parse SQL [${query}]: syntax error, state:0(10102) near: FETCH(1,56, token code:0)`);
+      err.name = 'SSS_SEARCH_ERROR_OCCURRED';
+      throw err;
+    }
+    return { asMappedResults: () => [{ id: 1, name: 'A' }, { id: 2, name: 'B' }, { id: 3, name: 'C' }] };
+  };
+  try {
+    const res = analytics.runSuiteQl({ sql: 'SELECT id, name FROM location', maxRows: 2 });
+    assert.equal(res.ok, true);
+    assert.equal(seen.length, 2);
+    assert.ok(seen[0].includes('FETCH FIRST 2 ROWS ONLY'));
+    assert.equal(seen[1].includes('FETCH FIRST'), false);
+    assert.equal(res.rowCount, 2);
+    assert.equal(res.rows.length, 2);
+  } finally {
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+});
+
+test('searchRecords supports location and subsidiary instead of falling back to transaction', () => {
+  const { analytics } = setup();
+  const allLocs = analytics.searchRecords({ recordType: 'location' });
+  assert.equal(allLocs.ok, true);
+  assert.ok(allLocs.sql.includes('FROM location'));
+  assert.equal(allLocs.sql.includes('FROM transaction'), false);
+  assert.ok(allLocs.rowCount >= 3);
+
+  const shLoc = analytics.searchRecords({ recordType: 'location', keyword: '上海' });
+  assert.equal(shLoc.ok, true);
+  assert.equal(shLoc.rowCount, 1);
+  assert.equal(shLoc.rows[0].name, '上海主仓');
+
+  const subs = analytics.searchRecords({ recordType: 'subsidiary' });
+  assert.equal(subs.ok, true);
+  assert.ok(subs.sql.includes('FROM subsidiary'));
+  assert.ok(subs.rowCount >= 3);
+});

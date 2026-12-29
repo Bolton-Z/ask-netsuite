@@ -126,8 +126,23 @@ function createMockNsEnv(options = {}) {
       const left = getField(row, cmpMatch[1]);
       const op = cmpMatch[2];
       const right = parseLiteral(cmpMatch[3]);
-      const ln = typeof left === 'number' || (typeof right === 'number' && !isNaN(Number(left))) ? Number(left) : String(left ?? '').toLowerCase();
-      const rn = typeof right === 'number' && typeof ln === 'number' ? right : String(right ?? '').toLowerCase();
+      const normBoolFlag = (v) => {
+        if (v === true) return 't';
+        if (v === false) return 'f';
+        const s = String(v ?? '').toLowerCase();
+        if (s === 'true' || s === 't') return 't';
+        if (s === 'false' || s === 'f') return 'f';
+        return s;
+      };
+      let ln;
+      let rn;
+      if ((typeof left === 'boolean' || typeof right === 'boolean') && (op === '=' || op === '!=' || op === '<>')) {
+        ln = normBoolFlag(left);
+        rn = normBoolFlag(right);
+      } else {
+        ln = typeof left === 'number' || (typeof right === 'number' && !isNaN(Number(left))) ? Number(left) : String(left ?? '').toLowerCase();
+        rn = typeof right === 'number' && typeof ln === 'number' ? right : String(right ?? '').toLowerCase();
+      }
       switch (op) {
         case '=': return ln === rn;
         case '!=':
@@ -353,7 +368,35 @@ function createMockNsEnv(options = {}) {
       isNew,
       getValue: ({ fieldId }) => working[fieldId] !== undefined ? working[fieldId] : null,
       getText: ({ fieldId }) => working[fieldId] !== undefined ? String(working[fieldId] ?? '') : '',
-      setValue: ({ fieldId, value }) => { working[fieldId] = value; return rec; },
+      setValue: ({ fieldId, value }) => {
+        working[fieldId] = value;
+        if (fieldId === 'entity' && getTableForRecordType(type) === 'transaction' && !working.subsidiary) {
+          const ent = [...(state.tables.customer || []), ...(state.tables.vendor || [])]
+            .find((e) => String(e.id) === String(value));
+          if (ent && ent.subsidiary !== undefined) working.subsidiary = ent.subsidiary;
+        }
+        return rec;
+      },
+      getField: ({ fieldId }) => {
+        const txnTypes = new Set(['salesorder', 'purchaseorder', 'invoice', 'vendorbill', 'cashsale', 'estimate', 'inventorytransfer']);
+        if (fieldId === 'location' && txnTypes.has(rec.type)) {
+          const active = (state.tables.location || []).filter((l) => l.isinactive !== 'T');
+          const scoped = working.subsidiary !== undefined && working.subsidiary !== null
+            ? active.filter((l) => String(l.subsidiary) === String(working.subsidiary))
+            : active;
+          const optsSource = scoped.length > 0 ? scoped : active;
+          return {
+            id: 'location',
+            isMandatory: rec.type === 'salesorder',
+            getSelectOptions: () => [{ value: '', text: '' }, ...optsSource.map((l) => ({ value: String(l.id), text: l.name }))]
+          };
+        }
+        return {
+          id: fieldId,
+          isMandatory: false,
+          getSelectOptions: () => []
+        };
+      },
       setText: ({ fieldId, text }) => { working[fieldId] = text; return rec; },
       getLineCount: ({ sublistId }) => (sublists[sublistId] || []).length,
       getSublistValue: ({ sublistId, fieldId, line }) => {
@@ -790,7 +833,11 @@ function createMockNsEnv(options = {}) {
       INVOICE: 'invoice',
       CUSTOMER: 'customer',
       VENDOR: 'vendor',
-      ITEM: 'item'
+      ITEM: 'item',
+      LOCATION: 'location',
+      SUBSIDIARY: 'subsidiary',
+      DEPARTMENT: 'department',
+      CLASSIFICATION: 'classification'
     },
     createColumn: (o) => (typeof o === 'string' ? { name: o } : { ...o }),
     create: (opts) => makeSearchObject(opts),

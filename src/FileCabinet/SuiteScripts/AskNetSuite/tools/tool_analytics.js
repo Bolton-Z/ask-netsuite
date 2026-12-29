@@ -3,7 +3,7 @@
  * @NModuleScope SameAccount
  */
 define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '../core/canvas_builder', '../core/config_service'], (query, search, record, runtime, sqlGuard, canvasBuilder, configService) => {
-  const REAL_NS_SUITEQL_HINT = 'Real NetSuite SuiteQL columns: customer(id, entityid, companyname, altname, email, phone, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold, BUILTIN.DF(terms)); vendor(id, entityid, companyname, altname, email, balancesearch, BUILTIN.DF(terms)); transaction(id, tranid, type, entity, BUILTIN.DF(entity), trandate, duedate, BUILTIN.DF(status), foreigntotal, foreignamountunpaid, memo); link Sales Order to Item Fulfillment via PreviousTransactionLink(previousdoc, nextdoc). Prefer get_customer_360, get_order_fulfillment_status, or search_records.';
+  const REAL_NS_SUITEQL_HINT = "Real NetSuite SuiteQL columns: customer(id, entityid, companyname, altname, email, phone, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold, BUILTIN.DF(terms)); vendor(id, entityid, companyname, altname, email, balancesearch, BUILTIN.DF(terms)); transaction(id, tranid, type, entity, BUILTIN.DF(entity), trandate, duedate, BUILTIN.DF(status), foreigntotal, foreignamountunpaid, memo); location(id, name, fullname, isinactive); subsidiary(id, name, currency, country, isinactive); department(id, name, isinactive); classification(id, name, isinactive); booleans MUST be 'T'/'F' (NEVER TRUE/FALSE); never use LIMIT; link Sales Order to Item Fulfillment via PreviousTransactionLink(previousdoc, nextdoc). Prefer get_customer_360, get_order_fulfillment_status, or search_records.";
 
   function getFeatureFlags() {
     return {
@@ -119,6 +119,11 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       customer: ['id', 'entityid', 'companyname', 'email', 'phone', ...(flags.oneWorld ? ['subsidiary'] : []), 'terms', 'creditlimit', 'balance', 'overduebalance', 'category', 'status'],
       vendor: ['id', 'entityid', 'companyname', 'email', ...(flags.oneWorld ? ['subsidiary'] : []), 'terms', 'balance', 'category'],
       item: ['id', 'itemid', 'displayname', 'itemtype', 'baseprice', 'averagecost', 'reorderpoint', 'quantityonhand', 'quantityavailable'],
+      location: ['id', 'name', 'fullname', 'isinactive'],
+      department: ['id', 'name', 'fullname', 'isinactive'],
+      classification: ['id', 'name', 'fullname', 'isinactive'],
+      currency: ['id', 'name', 'symbol', 'isinactive'],
+      term: ['id', 'name', 'daysuntilnetdue', 'isinactive'],
       accountingperiod: ['id', 'periodname', 'startdate', 'enddate', 'closed'],
       customfield: ['scriptid', 'label', 'fieldtype', 'appliestype'],
       scriptnote: ['id', 'scriptid', 'type', 'date', 'title', 'detail']
@@ -129,6 +134,11 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       customer: ['id', 'entityid', 'companyname', 'altname', 'email', 'phone', 'creditlimit', 'balancesearch', 'overduebalancesearch', 'unbilledorderssearch', 'oncredithold', 'BUILTIN.DF(terms)', 'BUILTIN.DF(currency)'],
       vendor: ['id', 'entityid', 'companyname', 'altname', 'email', 'balancesearch', 'BUILTIN.DF(terms)'],
       item: ['id', 'itemid', 'displayname', 'itemtype', 'description'],
+      location: ['id', 'name', 'fullname', 'isinactive'],
+      department: ['id', 'name', 'fullname', 'isinactive'],
+      classification: ['id', 'name', 'fullname', 'isinactive'],
+      currency: ['id', 'name', 'symbol', 'isinactive'],
+      term: ['id', 'name', 'daysuntilnetdue', 'isinactive'],
       accountingperiod: ['id', 'periodname', 'startdate', 'enddate', 'closed'],
       employee: ['id', 'entityid', 'firstname', 'lastname', 'email', 'title'],
       customfield: ['scriptid', 'label', 'fieldtype', 'appliestype'],
@@ -168,6 +178,32 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         csvPreview: canvasBuilder.rowsToCsv(columns, results.slice(0, 50))
       };
     } catch (err) {
+      const hasTrailingFetch = /\s+FETCH\s+(?:FIRST|NEXT)\s+\d+\s+ROWS?\s+ONLY\s*$/i.test(check.sql);
+      if (hasTrailingFetch && /near:\s*FETCH|syntax error/i.test(err.message || '')) {
+        const fallbackSql = check.sql.replace(/\s+FETCH\s+(?:FIRST|NEXT)\s+\d+\s+ROWS?\s+ONLY\s*$/i, '').trim();
+        try {
+          const rawResults = trySuiteQl(fallbackSql);
+          const sliced = rawResults.slice(0, check.maxRows);
+          const columns = sliced.length ? Object.keys(sliced[0]) : [];
+          return {
+            ok: true,
+            purpose: purpose || '',
+            sql: fallbackSql,
+            rowCount: sliced.length,
+            columns,
+            rows: sliced,
+            csvPreview: canvasBuilder.rowsToCsv(columns, sliced.slice(0, 50))
+          };
+        } catch (err2) {
+          return {
+            ok: false,
+            code: err2.name || err.name || 'SUITEQL_ERROR',
+            error: err2.message || err.message || String(err2),
+            sql: fallbackSql,
+            hint: REAL_NS_SUITEQL_HINT
+          };
+        }
+      }
       return {
         ok: false,
         code: err.name || 'SUITEQL_ERROR',
@@ -674,6 +710,69 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       sqlCore = sqlReal;
       searchCols = ['entityid', 'firstname', 'lastname', 'email'];
       if (candidates.length) searchFilters = [['entityid', 'contains', candidates[0]]];
+    } else if (rt === 'location') {
+      const w = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['name', 'fullname'])}` : "WHERE isinactive = 'F'";
+      const wSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['name'])}` : '';
+      sqlReal = `SELECT id, name, fullname, isinactive FROM location ${w} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, name FROM location ${wSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = sqlReal;
+      searchType = 'location';
+      searchCols = ['name', 'isinactive'];
+      searchFilters = candidates.length ? [['isinactive', 'is', 'F'], 'AND', ['name', 'contains', candidates[0]]] : [['isinactive', 'is', 'F']];
+    } else if (rt === 'subsidiary') {
+      const w = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['name', 'fullname'])}` : "WHERE isinactive = 'F'";
+      const wSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['name'])}` : '';
+      sqlReal = `SELECT id, name, fullname, currency, country, isinactive FROM subsidiary ${w} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, name FROM subsidiary ${wSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = `SELECT id, name, currency, country FROM subsidiary ${wSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      searchType = 'subsidiary';
+      searchCols = ['name', 'currency', 'country'];
+      searchFilters = candidates.length ? [['name', 'contains', candidates[0]]] : [];
+    } else if (rt === 'department') {
+      const w = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['name', 'fullname'])}` : "WHERE isinactive = 'F'";
+      const wSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['name'])}` : '';
+      sqlReal = `SELECT id, name, fullname, isinactive FROM department ${w} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, name FROM department ${wSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = sqlFallback;
+      searchType = 'department';
+      searchCols = ['name', 'isinactive'];
+      searchFilters = candidates.length ? [['isinactive', 'is', 'F'], 'AND', ['name', 'contains', candidates[0]]] : [['isinactive', 'is', 'F']];
+    } else if (rt === 'class' || rt === 'classification') {
+      const w = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['name', 'fullname'])}` : "WHERE isinactive = 'F'";
+      const wSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['name'])}` : '';
+      sqlReal = `SELECT id, name, fullname, isinactive FROM classification ${w} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, name FROM classification ${wSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = sqlFallback;
+      searchType = 'classification';
+      searchCols = ['name', 'isinactive'];
+      searchFilters = candidates.length ? [['isinactive', 'is', 'F'], 'AND', ['name', 'contains', candidates[0]]] : [['isinactive', 'is', 'F']];
+    } else if (rt === 'currency') {
+      const wCur = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['name', 'symbol'])}` : "WHERE isinactive = 'F'";
+      const wCurSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['name', 'symbol'])}` : '';
+      sqlReal = `SELECT id, name, symbol, isinactive FROM currency ${wCur} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, name, symbol FROM currency ${wCurSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = sqlFallback;
+      searchType = 'currency';
+      searchCols = ['name', 'symbol'];
+      searchFilters = candidates.length ? [['name', 'contains', candidates[0]]] : [];
+    } else if (rt === 'account') {
+      const wAcct = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['acctnumber', 'acctname'])}` : "WHERE isinactive = 'F'";
+      const wAcctSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['acctnumber', 'acctname'])}` : '';
+      sqlReal = `SELECT id, acctnumber, acctname, accttype, isinactive FROM account ${wAcct} ORDER BY acctnumber ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, acctnumber, acctname FROM account ${wAcctSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = sqlFallback;
+      searchType = 'account';
+      searchCols = ['number', 'name', 'type'];
+      searchFilters = candidates.length ? [['name', 'contains', candidates[0]]] : [];
+    } else if (rt === 'term' || rt === 'terms') {
+      const wTerm = candidates.length ? `WHERE isinactive = 'F' AND ${buildLikeOrClause(candidates, ['name'])}` : "WHERE isinactive = 'F'";
+      const wSimple = candidates.length ? `WHERE ${buildLikeOrClause(candidates, ['name'])}` : '';
+      sqlReal = `SELECT id, name, daysuntilnetdue, isinactive FROM term ${wTerm} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlFallback = `SELECT id, name FROM term ${wSimple} ORDER BY id ASC FETCH FIRST ${maxRows} ROWS ONLY`;
+      sqlCore = sqlFallback;
+      searchType = 'term';
+      searchCols = ['name', 'daysuntilnetdue'];
+      searchFilters = candidates.length ? [['name', 'contains', candidates[0]]] : [];
     } else {
       const mappedType = txnTypeMap[rt];
       const condsJoin = [];

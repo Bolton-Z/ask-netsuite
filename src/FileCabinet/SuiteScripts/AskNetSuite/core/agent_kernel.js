@@ -114,7 +114,7 @@ define([
     ];
     if (!isSim) {
       lines.push(
-        'SuiteQL tips: customer(id, entityid, companyname, altname, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold) — do NOT use balance/overduebalance on customer; transaction(id, tranid, type, entity, trandate, BUILTIN.DF(status) AS status, foreigntotal, memo); type in (\'SalesOrd\',\'CustInvc\',\'PurchOrd\',\'VendBill\',\'ItemShip\',\'Journal\'). Do NOT use entityname or days_overdue. Use get_order_fulfillment_status for sales order fulfillment/shipping status.'
+        "SuiteQL tips: customer(id, entityid, companyname, altname, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold) — do NOT use balance/overduebalance on customer; transaction(id, tranid, type, entity, trandate, BUILTIN.DF(status) AS status, foreigntotal, memo); type in ('SalesOrd','CustInvc','PurchOrd','VendBill','ItemShip','Journal'). Do NOT use entityname or days_overdue. Booleans MUST be 'T'/'F' (e.g. isinactive = 'F', NEVER TRUE/FALSE), and NEVER use LIMIT (use FETCH FIRST N ROWS ONLY). To query warehouses/locations, subsidiaries, departments, classes, currencies, accounts, or terms, prefer search_records(recordType='location'|'subsidiary'|'department'|'class'|'currency'|'account'|'term'). Use get_order_fulfillment_status for sales order fulfillment/shipping status."
       );
     }
     if (context && context.recordType) {

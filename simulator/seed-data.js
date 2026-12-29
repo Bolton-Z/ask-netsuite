@@ -63,9 +63,15 @@ function createInitialState() {
   ];
 
   const subsidiaries = [
-    { id: 1, name: '华东总部（上海）', currency: 'CNY', country: 'CN' },
-    { id: 2, name: '华南分公司（深圳）', currency: 'CNY', country: 'CN' },
-    { id: 3, name: '香港贸易公司 (HK)', currency: 'HKD', country: 'HK' }
+    { id: 1, name: '华东总部（上海）', currency: 'CNY', country: 'CN', isinactive: 'F' },
+    { id: 2, name: '华南分公司（深圳）', currency: 'CNY', country: 'CN', isinactive: 'F' },
+    { id: 3, name: '香港贸易公司 (HK)', currency: 'HKD', country: 'HK', isinactive: 'F' }
+  ];
+
+  const locations = [
+    { id: 1, name: '上海主仓', fullname: '上海主仓', subsidiary: 1, isinactive: 'F' },
+    { id: 2, name: '深圳分仓', fullname: '深圳分仓', subsidiary: 2, isinactive: 'F' },
+    { id: 3, name: '苏州备品仓', fullname: '苏州备品仓', subsidiary: 1, isinactive: 'F' }
   ];
 
   const customers = [
@@ -210,6 +216,7 @@ function createInitialState() {
     governanceRemaining: 1000,
     tables: {
       subsidiary: subsidiaries,
+      location: locations,
       customer: customers,
       vendor: vendors,
       item: items,

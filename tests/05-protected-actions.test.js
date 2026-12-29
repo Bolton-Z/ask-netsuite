@@ -141,3 +141,52 @@ test('confirmPendingAction persists FAILED error details and surfaces them on re
   assert.ok(caughtRetry.message.includes('Action already FAILED'));
   assert.ok(caughtRetry.message.includes('Location'));
 });
+
+test('proposeCreateRecord auto-probes subsidiary-scoped SO location, resolves name, and propagates to item lines', () => {
+  const { env, cfg, am, recTools, salesUser } = setup();
+  const sPolicy = cfg.getEffectiveRolePolicy(salesUser);
+  const ctx = { currentUser: salesUser, rolePolicy: sPolicy, sessionId: 's6' };
+
+  const proposed = recTools.proposeCreateRecord({
+    recordType: 'salesorder',
+    fields: { entity: 501 },
+    sublists: { item: [{ item: 701, quantity: 2 }] },
+    summary: '为客户创建销售订单'
+  }, ctx);
+
+  assert.equal(proposed.ok, true);
+  assert.ok(Array.isArray(proposed.autoFilledDefaults) && proposed.autoFilledDefaults.length === 1);
+  assert.equal(proposed.autoFilledDefaults[0].field, 'location');
+  assert.equal(proposed.autoFilledDefaults[0].value, 1);
+  assert.equal(proposed.autoFilledDefaults[0].label, '上海主仓');
+  assert.deepEqual(
+    [...proposed.availableLocations.map((l) => l.name)],
+    ['上海主仓', '苏州备品仓'],
+    'availableLocations must be scoped to customer 501 subsidiary 1 and exclude blank option'
+  );
+  assert.ok(proposed.pendingAction.preview.summary.includes('上海主仓'));
+
+  const locChange = proposed.pendingAction.preview.changes.find((c) => c.field === 'location');
+  assert.equal(locChange.after, '1 (上海主仓)');
+
+  const exec = am.confirmPendingAction(proposed.pendingAction.id, salesUser, sPolicy);
+  assert.equal(exec.status, 'EXECUTED');
+  const created = env.state.tables.transaction.find((t) => String(t.id) === String(exec.result.recordId));
+  assert.equal(created.location, 1);
+  assert.equal(created.items[0].location, 1);
+
+  // Passing location by name resolves cleanly to numeric ID
+  const byName = recTools.proposeCreateRecord({
+    recordType: 'salesorder',
+    fields: { entity: 501, location: '苏州备品仓' },
+    sublists: { item: [{ item: 701, quantity: 1 }] }
+  }, ctx);
+  assert.equal(byName.ok, true);
+  const nameChange = byName.pendingAction.preview.changes.find((c) => c.field === 'location');
+  assert.equal(nameChange.after, '3 (苏州备品仓)');
+  const exec2 = am.confirmPendingAction(byName.pendingAction.id, salesUser, sPolicy);
+  const created2 = env.state.tables.transaction.find((t) => String(t.id) === String(exec2.result.recordId));
+  assert.equal(created2.location, 3);
+  assert.equal(created2.items[0].location, 3);
+});
+
