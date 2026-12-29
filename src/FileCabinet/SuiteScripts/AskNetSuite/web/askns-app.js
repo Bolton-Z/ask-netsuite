@@ -1365,7 +1365,6 @@
               </div>
             </div>
           </div>
-          <div class="ns-oracle-disclaimer">${t('Ask NetSuite 使用可能会出错的 AI，以便在使用之前检查响应。写操作均需人工确认。', 'Ask NetSuite uses AI that may make mistakes. Review responses before use. Writes require approval.')}</div>
         </div>`
       : `<div class="ns-composer-wrap">
           <div class="ns-composer">

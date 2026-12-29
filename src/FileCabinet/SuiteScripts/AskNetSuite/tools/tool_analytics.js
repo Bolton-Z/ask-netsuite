@@ -3,7 +3,7 @@
  * @NModuleScope SameAccount
  */
 define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '../core/canvas_builder', '../core/config_service'], (query, search, record, runtime, sqlGuard, canvasBuilder, configService) => {
-  const REAL_NS_SUITEQL_HINT = "Real NetSuite SuiteQL columns: customer(id, entityid, companyname, altname, email, phone, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold, BUILTIN.DF(terms)); vendor(id, entityid, companyname, altname, email, balancesearch, BUILTIN.DF(terms)); transaction(id, tranid, type, entity, BUILTIN.DF(entity), trandate, duedate, BUILTIN.DF(status), foreigntotal, foreignamountunpaid, memo); location(id, name, fullname, isinactive); subsidiary(id, name, currency, country, isinactive); department(id, name, isinactive); classification(id, name, isinactive); booleans MUST be 'T'/'F' (NEVER TRUE/FALSE); never use LIMIT; link Sales Order to Item Fulfillment via PreviousTransactionLink(previousdoc, nextdoc). Prefer get_customer_360, get_order_fulfillment_status, or search_records.";
+  const REAL_NS_SUITEQL_HINT = "Real NetSuite SuiteQL columns: customer(id, entityid, companyname, altname, email, phone, creditlimit, balancesearch, overduebalancesearch, unbilledorderssearch, oncredithold, BUILTIN.DF(terms)); vendor(id, entityid, companyname, altname, email, balancesearch, BUILTIN.DF(terms)); transaction(id, tranid, type, entity, BUILTIN.DF(entity), trandate, duedate, BUILTIN.DF(status), foreigntotal, foreignamountunpaid, memo); location(id, name, fullname, isinactive); subsidiary(id, name, currency, country, isinactive); department(id, name, isinactive); classification(id, name, isinactive); booleans MUST be 'T'/'F' (NEVER TRUE/FALSE); never use LIMIT; link Sales Order to Item Fulfillment via PreviousTransactionLink(previousdoc, nextdoc). WHERE filters on transaction.status MUST use BUILTIN.CF(status) with composite Type:Code values (e.g. BUILTIN.CF(status) IN ('SalesOrd:E','SalesOrd:F'), BUILTIN.CF(status) = 'CustInvc:A'), NEVER bare single-letter codes like 'A' or 'F'. Prefer get_customer_360, get_order_fulfillment_status, get_pending_orders, or search_records.";
 
   function getFeatureFlags() {
     return {
@@ -187,6 +187,15 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     return `${tips.join(' ')} ${REAL_NS_SUITEQL_HINT}`;
   }
 
+  function buildEmptyResultHint(sqlText) {
+    if (configService.isLocalSimulator()) return undefined;
+    const sql = String(sqlText || '');
+    if (/\bFROM\s+transaction\b/i.test(sql) && /\bstatus\s*(?:=|IN)\s*\(?\s*'[A-Z]'/i.test(sql) && !/\bBUILTIN\.CF\s*\(/i.test(sql)) {
+      return "Query returned 0 rows. In real NetSuite SuiteQL, transaction.status in WHERE clauses is a composite key — you MUST use BUILTIN.CF(status) with Type:Code values (e.g. BUILTIN.CF(t.status) IN ('SalesOrd:E','SalesOrd:F') or BUILTIN.CF(t.status) = 'CustInvc:A'), NOT bare single letters like 'F' or 'A'. Prefer get_pending_orders / get_ar_aging / get_ap_aging or rewrite with BUILTIN.CF(status).";
+    }
+    return undefined;
+  }
+
   function runSuiteQl({ sql, maxRows, purpose }) {
     const check = sqlGuard.validateAndNormalizeSql(sql, { maxRows: maxRows || 200 });
     if (!check.ok) {
@@ -195,7 +204,8 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     try {
       const results = trySuiteQl(check.sql);
       const columns = results.length ? Object.keys(results[0]) : [];
-      return {
+      const emptyHint = results.length === 0 ? buildEmptyResultHint(check.sql) : undefined;
+      return Object.assign({
         ok: true,
         purpose: purpose || '',
         sql: check.sql,
@@ -203,7 +213,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         columns,
         rows: results,
         csvPreview: canvasBuilder.rowsToCsv(columns, results.slice(0, 50))
-      };
+      }, emptyHint ? { hint: emptyHint } : {});
     } catch (err) {
       const hasTrailingFetch = /\s+FETCH\s+(?:FIRST|NEXT)\s+\d+\s+ROWS?\s+ONLY\s*$/i.test(check.sql);
       if (hasTrailingFetch && /near:\s*FETCH|syntax error/i.test(err.message || '')) {
@@ -212,7 +222,8 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
           const rawResults = trySuiteQl(fallbackSql);
           const sliced = rawResults.slice(0, check.maxRows);
           const columns = sliced.length ? Object.keys(sliced[0]) : [];
-          return {
+          const emptyHint = sliced.length === 0 ? buildEmptyResultHint(fallbackSql) : undefined;
+          return Object.assign({
             ok: true,
             purpose: purpose || '',
             sql: fallbackSql,
@@ -220,7 +231,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
             columns,
             rows: sliced,
             csvPreview: canvasBuilder.rowsToCsv(columns, sliced.slice(0, 50))
-          };
+          }, emptyHint ? { hint: emptyHint } : {});
         } catch (err2) {
           const msg2 = err2.message || err.message || String(err2);
           return {
@@ -443,13 +454,13 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       const due = String(r.duedate || '').slice(0, 10);
       if (/salesord/i.test(tp)) {
         salesOrderCount++;
-        if (/pending\s*fulfill|待履行|部分履行|pending\s*billing/i.test(statusStr)) {
+        if (/pending\s*fulfill|待履行|部分履行|pending\s*billing|待开票|待审批|pending\s*approval/i.test(statusStr)) {
           pendingFulfillmentCount++;
         }
       }
       if (/custinvc|invoice/i.test(tp)) {
         invoiceCount++;
-        const isOpen = rem > 0 || /open/i.test(statusStr);
+        const isOpen = rem > 0 || /open|未结|待付/i.test(statusStr);
         if (isOpen) {
           openInvoiceCount++;
           if (Number(r.days_overdue || 0) > 0 || (due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < todayStr)) {
@@ -1069,8 +1080,24 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         return { ok: false, error: errors.join(' | '), sql: usedSql, rowCount: 0, rows: [] };
       }
     } else {
-      const sql1 = `SELECT t.id, t.tranid, BUILTIN.DF(t.entity) AS ${entityAlias}, t.trandate, t.duedate, BUILTIN.DF(t.currency) AS currency, t.foreigntotal AS total, t.foreignamountunpaid AS amount_unpaid, BUILTIN.DF(t.status) AS status, t.memo FROM transaction t LEFT JOIN entity e ON e.id = t.entity WHERE t.type = '${sqlType}' AND t.status = 'A' ORDER BY t.foreignamountunpaid DESC, t.duedate ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
-      const sql2 = `SELECT id, tranid, BUILTIN.DF(entity) AS ${entityAlias}, trandate, duedate, foreigntotal AS total, foreignamountunpaid AS amount_unpaid, BUILTIN.DF(status) AS status, memo FROM transaction WHERE type = '${sqlType}' AND status = 'A' ORDER BY duedate ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+      const sql1 = `SELECT t.id, t.tranid, BUILTIN.DF(t.entity) AS ${entityAlias}, t.trandate, t.duedate, BUILTIN.DF(t.currency) AS currency, t.foreigntotal AS total, t.foreignamountunpaid AS amount_unpaid, BUILTIN.DF(t.status) AS status, t.memo FROM transaction t LEFT JOIN entity e ON e.id = t.entity WHERE t.type = '${sqlType}' AND BUILTIN.CF(t.status) = '${statusFilterCode}' ORDER BY t.foreignamountunpaid DESC, t.duedate ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+      const sql2 = `SELECT id, tranid, BUILTIN.DF(entity) AS ${entityAlias}, trandate, duedate, foreigntotal AS total, foreignamountunpaid AS amount_unpaid, BUILTIN.DF(status) AS status, memo FROM transaction WHERE type = '${sqlType}' AND BUILTIN.CF(status) = '${statusFilterCode}' ORDER BY duedate ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+      const fetchViaSearch = () => runSearchFallback(
+        searchType,
+        [['mainline', 'is', 'T'], 'AND', ['status', 'anyof', statusFilterCode]],
+        ['tranid', 'entity', 'trandate', 'duedate', 'total', 'amountremaining', 'status', 'memo'],
+        fetchLimit
+      ).map((r) => ({
+        id: r.id,
+        tranid: r.tranid,
+        [entityAlias]: r.entity || '',
+        trandate: r.trandate,
+        duedate: r.duedate,
+        total: Number(r.total || 0),
+        amount_unpaid: Number(r.amountremaining ?? r.total ?? 0),
+        status: r.status || 'Open',
+        memo: r.memo || ''
+      }));
       try {
         usedSql = sql1;
         rawRows = trySuiteQl(sql1);
@@ -1083,26 +1110,22 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
           errors.push(`tier2_sql: ${e2.message}`);
           try {
             usedSql = `N/search(${searchType})`;
-            rawRows = runSearchFallback(
-              searchType,
-              [['mainline', 'is', 'T'], 'AND', ['status', 'anyof', statusFilterCode]],
-              ['tranid', 'entity', 'trandate', 'duedate', 'total', 'amountremaining', 'status', 'memo'],
-              fetchLimit
-            ).map((r) => ({
-              id: r.id,
-              tranid: r.tranid,
-              [entityAlias]: r.entity || '',
-              trandate: r.trandate,
-              duedate: r.duedate,
-              total: Number(r.total || 0),
-              amount_unpaid: Number(r.amountremaining ?? r.total ?? 0),
-              status: r.status || 'Open',
-              memo: r.memo || ''
-            }));
+            rawRows = fetchViaSearch();
           } catch (e3) {
             errors.push(`tier3_search: ${e3.message}`);
             return { ok: false, error: errors.join(' | '), sql: usedSql, rowCount: 0, rows: [] };
           }
+        }
+      }
+      if (!rawRows.length && !usedSql.includes('N/search(')) {
+        try {
+          const searchRows = fetchViaSearch();
+          if (searchRows.length) {
+            rawRows = searchRows;
+            usedSql = `${usedSql} -> N/search(${searchType})`;
+          }
+        } catch (es) {
+          errors.push(`zero_row_search: ${es.message}`);
         }
       }
     }
@@ -1234,7 +1257,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     try {
       const jSql = isSim
         ? `SELECT id, tranid, trandate, status, total, memo FROM transaction WHERE type = 'Journal' AND status = 'Pending Approval' ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`
-        : `SELECT id, tranid, trandate, BUILTIN.DF(status) AS status, foreigntotal AS total, memo FROM transaction WHERE type = 'Journal' AND status = 'A' ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`;
+        : `SELECT id, tranid, trandate, BUILTIN.DF(status) AS status, foreigntotal AS total, memo FROM transaction WHERE type = 'Journal' AND BUILTIN.CF(status) = 'Journal:A' ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`;
       usedSqls.push(jSql);
       pendingJournals = trySuiteQl(jSql);
     } catch (e) {
@@ -1245,7 +1268,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     try {
       const oSql = isSim
         ? `SELECT id, tranid, type, entityname, trandate, status, total, memo FROM transaction WHERE type = 'SalesOrd' AND status = 'Pending Billing' ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`
-        : `SELECT id, tranid, type, BUILTIN.DF(entity) AS entityname, trandate, BUILTIN.DF(status) AS status, foreigntotal AS total, memo FROM transaction WHERE (type = 'SalesOrd' OR type = 'PurchOrd') AND status IN ('E', 'F') ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`;
+        : `SELECT id, tranid, type, BUILTIN.DF(entity) AS entityname, trandate, BUILTIN.DF(status) AS status, foreigntotal AS total, memo FROM transaction WHERE (type = 'SalesOrd' OR type = 'PurchOrd') AND BUILTIN.CF(status) IN ('SalesOrd:E', 'SalesOrd:F', 'PurchOrd:E', 'PurchOrd:F') ORDER BY trandate DESC FETCH FIRST ${limit} ROWS ONLY`;
       usedSqls.push(oSql);
       pendingBillingOrders = trySuiteQl(oSql);
     } catch (e) {
@@ -1907,7 +1930,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
 
       const uniqueIds = Array.from(new Set(rows.map((r) => parseNumericId(r.id)).filter((n) => !isNaN(n)))).slice(0, 10);
       if (uniqueIds.length > 0) {
-        const poSql = `SELECT t.id, t.tranid, BUILTIN.DF(t.entity) AS vendor, t.trandate, BUILTIN.DF(t.status) AS status, tl.item, BUILTIN.DF(tl.item) AS itemname, ABS(tl.quantity) AS qty_ordered, ABS(tl.quantityshiprecv) AS qty_received FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction WHERE t.type = 'PurchOrd' AND t.status IN ('B', 'D', 'E') AND tl.mainline = 'F' AND tl.item IN (${uniqueIds.join(',')}) ORDER BY t.trandate ASC FETCH FIRST 20 ROWS ONLY`;
+        const poSql = `SELECT t.id, t.tranid, BUILTIN.DF(t.entity) AS vendor, t.trandate, BUILTIN.DF(t.status) AS status, tl.item, BUILTIN.DF(tl.item) AS itemname, ABS(tl.quantity) AS qty_ordered, ABS(tl.quantityshiprecv) AS qty_received FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction WHERE t.type = 'PurchOrd' AND BUILTIN.CF(t.status) IN ('PurchOrd:B', 'PurchOrd:D', 'PurchOrd:E') AND tl.mainline = 'F' AND tl.item IN (${uniqueIds.join(',')}) ORDER BY t.trandate ASC FETCH FIRST 20 ROWS ONLY`;
         try {
           usedSqls.push(poSql);
           incomingPurchaseOrders = trySuiteQl(poSql);
@@ -2044,7 +2067,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     for (const r of rows) {
       if (r.type === 'PurchOrd') {
         poCount++;
-        if (!/closed|fully\s*billed|cancelled/i.test(String(r.status || ''))) openPoCount++;
+        if (!/closed|fully\s*billed|cancelled|已关闭|已全额开票|完全开票|已开票|已取消|已拒绝/i.test(String(r.status || ''))) openPoCount++;
       } else if (r.type === 'VendBill') {
         billCount++;
       }
@@ -2149,11 +2172,12 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       const condsJoin = [`t.type = '${sqlType}'`];
       const condsPlain = [`type = '${sqlType}'`];
       const searchFilters = [['mainline', 'is', 'T'], 'AND', ['type', 'anyof', sqlType]];
-      if (realCodes.length) {
-        const inList = realCodes.map((c) => `'${c}'`).join(', ');
-        condsJoin.push(`t.status IN (${inList})`);
-        condsPlain.push(`status IN (${inList})`);
-        searchFilters.push('AND', ['status', 'anyof', realCodes.map((c) => `${sqlType}:${c}`)]);
+      const compositeCodes = realCodes.map((c) => `${sqlType}:${c}`);
+      if (compositeCodes.length) {
+        const inList = compositeCodes.map((c) => `'${c}'`).join(', ');
+        condsJoin.push(`BUILTIN.CF(t.status) IN (${inList})`);
+        condsPlain.push(`BUILTIN.CF(status) IN (${inList})`);
+        searchFilters.push('AND', ['status', 'anyof', compositeCodes]);
       }
       if (candidates.length) {
         condsJoin.push(buildLikeOrClause(candidates, ['t.tranid', 't.memo', 'e.altname', 'e.entityid']));
@@ -2161,6 +2185,14 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       }
       const sql1 = `SELECT t.id, t.tranid, t.type, BUILTIN.DF(t.entity) AS entityname, t.trandate, BUILTIN.DF(t.status) AS status, t.foreigntotal AS total, t.memo FROM transaction t LEFT JOIN entity e ON e.id = t.entity WHERE ${condsJoin.join(' AND ')} ORDER BY t.trandate DESC, t.id DESC FETCH FIRST ${limit} ROWS ONLY`;
       const sql2 = `SELECT id, tranid, type, BUILTIN.DF(entity) AS entityname, trandate, BUILTIN.DF(status) AS status, foreigntotal AS total, memo FROM transaction WHERE ${condsPlain.join(' AND ')} ORDER BY trandate DESC, id DESC FETCH FIRST ${limit} ROWS ONLY`;
+      const fetchViaSearch = () => {
+        let sRows = runSearchFallback(searchType, searchFilters, ['tranid', 'entity', 'trandate', 'status', 'total', 'memo'], limit)
+          .map((r) => ({ id: r.id, tranid: r.tranid, type: sqlType, entityname: r.entity || '', trandate: r.trandate, status: r.status || '', total: Number(r.total || 0), memo: r.memo || '' }));
+        if (candidates.length) {
+          sRows = sRows.filter((r) => candidates.some((c) => `${r.tranid} ${r.entityname} ${r.memo}`.toLowerCase().includes(c.toLowerCase())));
+        }
+        return sRows;
+      };
       try {
         usedSql = sql1;
         rows = trySuiteQl(sql1);
@@ -2173,12 +2205,22 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
           errors.push(`tier2_sql: ${e2.message}`);
           try {
             usedSql = `N/search(${searchType})`;
-            rows = runSearchFallback(searchType, searchFilters, ['tranid', 'entity', 'trandate', 'status', 'total', 'memo'], limit)
-              .map((r) => ({ id: r.id, tranid: r.tranid, type: sqlType, entityname: r.entity || '', trandate: r.trandate, status: r.status || '', total: Number(r.total || 0), memo: r.memo || '' }));
+            rows = fetchViaSearch();
           } catch (e3) {
             errors.push(`tier3_search: ${e3.message}`);
             return { ok: false, error: errors.join(' | '), sql: usedSql, rowCount: 0, rows: [] };
           }
+        }
+      }
+      if (!rows.length && compositeCodes.length > 0 && !usedSql.includes('N/search(')) {
+        try {
+          const searchRows = fetchViaSearch();
+          if (searchRows.length) {
+            rows = searchRows;
+            usedSql = `${usedSql} -> N/search(${searchType})`;
+          }
+        } catch (es) {
+          errors.push(`zero_row_search: ${es.message}`);
         }
       }
     }

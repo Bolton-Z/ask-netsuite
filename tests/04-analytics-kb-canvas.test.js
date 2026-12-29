@@ -536,4 +536,81 @@ test('kb_service seedDefaultKbDocs seeds incrementally and enforces role visibil
   assert.equal(kb.seedDefaultKbDocs(), 0);
 });
 
+test('real NetSuite SuiteQL filters use BUILTIN.CF composite status codes, zero-row N/search fallback, and empty-result hints', () => {
+  const { env, analytics } = setup();
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  const origSearchCreate = env.modules['N/search'].create;
 
+  const queries = [];
+  const searchCalls = [];
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  env.modules['N/query'].runSuiteQL = ({ query }) => {
+    queries.push(query);
+    if (query.includes('FROM AggregateItemLocation')) {
+      return { asMappedResults: () => [{ id: 701, itemid: 'SKU-IOT-100', itemname: 'Gateway', location: 1, locationname: 'WH-1', quantityonhand: 10, quantityavailable: 8, quantitycommitted: 2, quantityonorder: 5, quantitybackordered: 0, reorderpoint: 2 }] };
+    }
+    return { asMappedResults: () => [] };
+  };
+  env.modules['N/search'].create = (opts) => {
+    searchCalls.push(opts);
+    return {
+      run: () => ({
+        getRange: () => [
+          {
+            id: '31895',
+            getValue: (col) => {
+              const name = typeof col === 'string' ? col : col.name;
+              const map = { tranid: 'SO1163', entity: 'Shenzhen P&G', trandate: '11/02/2027', status: 'Pending Billing', total: 12000, memo: 'Test' };
+              return map[name] !== undefined ? map[name] : '';
+            },
+            getText: (col) => {
+              const name = typeof col === 'string' ? col : col.name;
+              if (name === 'status') return '待开票';
+              if (name === 'entity') return 'Shenzhen P&G';
+              return '';
+            }
+          }
+        ]
+      })
+    };
+  };
+
+  try {
+    const soPending = analytics.getPendingOrders({ orderType: 'salesorder', stage: 'pending_billing' });
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(t.status) IN ('SalesOrd:E', 'SalesOrd:F')")), 'SO pending_billing must use BUILTIN.CF composite codes');
+    assert.equal(queries.some((q) => /t\.status\s+IN\s*\(\s*'E'/i.test(q)), false, 'must not use bare single-letter IN clause');
+    assert.equal(soPending.ok, true);
+    assert.equal(soPending.rowCount, 1, 'zero-row SuiteQL must cross-check N/search');
+    assert.equal(soPending.rows[0].tranid, 'SO1163');
+    assert.ok(soPending.sql.includes('N/search(salesorder)'));
+
+    const soFiltered = analytics.getPendingOrders({ orderType: 'salesorder', stage: 'pending_billing', customerKeyword: 'NoSuchCustomerXYZ' });
+    assert.equal(soFiltered.rowCount, 0, 'zero-row N/search fallback must honor customerKeyword filter');
+
+    analytics.getPendingOrders({ orderType: 'purchaseorder', stage: 'pending_receipt' });
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(t.status) IN ('PurchOrd:B', 'PurchOrd:D', 'PurchOrd:E')")), 'PO pending_receipt must use BUILTIN.CF composite codes');
+
+    analytics.getArAging({});
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(t.status) = 'CustInvc:A'")), 'getArAging must use BUILTIN.CF(t.status) = CustInvc:A');
+
+    analytics.getApAging({});
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(t.status) = 'VendBill:A'")), 'getApAging must use BUILTIN.CF(t.status) = VendBill:A');
+
+    analytics.getPeriodCloseStatus({});
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(status) = 'Journal:A'")), 'getPeriodCloseStatus journals must use BUILTIN.CF(status) = Journal:A');
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(status) IN ('SalesOrd:E', 'SalesOrd:F', 'PurchOrd:E', 'PurchOrd:F')")), 'getPeriodCloseStatus billing orders must use BUILTIN.CF composite codes');
+
+    analytics.getItemAvailability({ keyword: 'SKU-IOT-100' });
+    assert.ok(queries.some((q) => q.includes("BUILTIN.CF(t.status) IN ('PurchOrd:B', 'PurchOrd:D', 'PurchOrd:E')")), 'getItemAvailability open PO query must use BUILTIN.CF composite codes');
+
+    const rawRes = analytics.runSuiteQl({ sql: "SELECT id FROM transaction WHERE type = 'SalesOrd' AND status IN ('E', 'F')" });
+    assert.equal(rawRes.ok, true);
+    assert.equal(rawRes.rowCount, 0);
+    assert.ok(rawRes.hint && rawRes.hint.includes('BUILTIN.CF'), 'runSuiteQl must attach BUILTIN.CF hint on zero-row bare status query');
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+    env.modules['N/search'].create = origSearchCreate;
+  }
+});

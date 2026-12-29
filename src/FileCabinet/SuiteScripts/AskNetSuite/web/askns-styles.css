@@ -1746,7 +1746,7 @@ body.mode-drawer .ns-topbar .ns-btn-ghost { background: rgba(255, 255, 255, 0.1)
 
 /* --- Dark Rounded Composer inside Drawer --- */
 body.mode-drawer .ns-composer-wrap {
-  padding: 8px 14px 10px;
+  padding: 8px 14px 14px;
   border-top: none;
   background: transparent;
 }
@@ -1846,14 +1846,6 @@ body.mode-drawer .ns-oracle-send {
 
 body.mode-drawer .ns-oracle-send:hover { background: #C74634; }
 body.mode-drawer .ns-oracle-send:disabled { opacity: 0.4; cursor: not-allowed; }
-
-.ns-oracle-disclaimer {
-  margin-top: 7px;
-  font-size: 10.5px;
-  color: rgba(186, 206, 218, 0.62);
-  text-align: center;
-  line-height: 1.35;
-}
 
 body.mode-drawer .ns-canvas-pane {
   position: relative;

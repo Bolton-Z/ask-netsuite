@@ -142,5 +142,10 @@ test('CSS and JS implement draggable splitter, Ask Oracle side-by-side drawer sp
   assert.ok(appJs.includes('data-tab="history"') && appJs.includes('data-tab="skills"'), 'askns-app.js must split history and skills tabs');
   assert.ok(appJs.includes('set-skill-cat'), 'askns-app.js must support set-skill-cat filtering');
   assert.ok(appJs.includes('close-sidebar'), 'askns-app.js must support close-sidebar action');
+
+  assert.equal(appJs.includes('ns-oracle-disclaimer'), false, 'askns-app.js must not render ns-oracle-disclaimer');
+  assert.equal(css.includes('ns-oracle-disclaimer'), false, 'askns-styles.css must not retain ns-oracle-disclaimer');
+  assert.equal(appJs.includes('可能会出错的 AI'), false, 'askns-app.js must not contain Chinese AI mistake disclaimer');
+  assert.equal(appJs.includes('AI that may make mistakes'), false, 'askns-app.js must not contain English AI mistake disclaimer');
 });
 
