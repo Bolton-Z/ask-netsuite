@@ -110,7 +110,7 @@ define([
     // Build ES5 host script body with zero template-literal backticks so it executes reliably in hostDoc
     const hostScriptBody =
       '(function(){' +
-      'var p=null;' +
+      'var p=null;var customExpandedW=0;var customCompactW=0;' +
       'function getEls(){return{d:document.getElementById("askns-drawer"),b:document.getElementById("askns-backdrop"),f:document.getElementById("askns-drawer-frame")};}' +
       'window.__ASKNS_OPEN_DRAWER__=function(prompt){' +
       'var els=getEls();if(!els.d||!els.f)return;' +
@@ -127,6 +127,14 @@ define([
       '};' +
       'if(!window.__ASKNS_LISTENERS_BOUND__){' +
       'window.__ASKNS_LISTENERS_BOUND__=true;' +
+      'document.addEventListener("mousedown",function(ev){' +
+      'var t=ev.target;if(!t||t.id!=="askns-drawer-resizer")return;' +
+      'var els=getEls();if(!els.d)return;' +
+      'ev.preventDefault();els.d.classList.add("resizing");if(els.f)els.f.style.pointerEvents="none";' +
+      'function onMove(e){var minW=els.d.classList.contains("canvas-expanded")?760:360;var maxW=Math.floor(window.innerWidth*0.96);var w=Math.max(minW,Math.min(maxW,window.innerWidth-e.clientX));els.d.style.width=w+"px";}' +
+      'function onUp(){els.d.classList.remove("resizing");if(els.f)els.f.style.pointerEvents="";var cw=Math.round(els.d.getBoundingClientRect().width);if(els.d.classList.contains("canvas-expanded")){customExpandedW=cw;}else{customCompactW=cw;}window.removeEventListener("mousemove",onMove);window.removeEventListener("mouseup",onUp);}' +
+      'window.addEventListener("mousemove",onMove);window.addEventListener("mouseup",onUp);' +
+      '});' +
       'document.addEventListener("keydown",function(e){' +
       'if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key&&e.key.toLowerCase()==="k"){e.preventDefault();if(window.__ASKNS_TOGGLE_DRAWER__)window.__ASKNS_TOGGLE_DRAWER__();}' +
       'if(e.key==="Escape"&&window.__ASKNS_CLOSE_DRAWER__){window.__ASKNS_CLOSE_DRAWER__();}' +
@@ -136,6 +144,7 @@ define([
       'var d=e.data||{};var els=getEls();' +
       'if(d.type==="ASKNS_READY"&&els.f&&els.f.contentWindow&&p){var pp=p;p=null;try{els.f.contentWindow.postMessage({type:"ASKNS_OPEN_PROMPT",prompt:pp,context:{source:"dashboard"}},window.location.origin);}catch(_){}}' +
       'if(d.type==="ASKNS_CLOSE_DRAWER"&&window.__ASKNS_CLOSE_DRAWER__){window.__ASKNS_CLOSE_DRAWER__();}' +
+      'if(d.type==="ASKNS_DRAWER_RESIZE"&&els.d){if(d.canvasOpen){els.d.classList.add("canvas-expanded");if(customExpandedW>=760){els.d.style.width=Math.min(customExpandedW,Math.floor(window.innerWidth*0.96))+"px";}else{els.d.style.width="";}}else{els.d.classList.remove("canvas-expanded");if(customCompactW>=360){els.d.style.width=Math.min(customCompactW,Math.floor(window.innerWidth*0.92))+"px";}else{els.d.style.width="";}}}' +
       '});' +
       '}' +
       '})();';
@@ -184,14 +193,18 @@ define([
       '+".askns-fab-badge{display:inline-flex;width:30px;height:30px;border-radius:8px;background:#C74634;color:#fff;align-items:center;justify-content:center;}"' +
       '+".askns-backdrop{display:none;position:fixed;inset:0;background:rgba(8,18,26,0.38);z-index:2147483001;}"' +
       '+".askns-backdrop.open{display:block;}"' +
-      '+".askns-drawer{position:fixed;top:0;right:0;width:440px;max-width:96vw;height:100vh;background:#102430;z-index:2147483002;box-shadow:-16px 0 42px rgba(6,15,22,0.45);transform:translateX(100%);transition:transform .24s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,0.14);}"' +
+      '+".askns-drawer{position:fixed;top:0;right:0;width:440px;max-width:96vw;height:100vh;background:#102430;z-index:2147483002;box-shadow:-16px 0 42px rgba(6,15,22,0.45);transform:translateX(100%);transition:transform .24s cubic-bezier(.22,.61,.36,1),width .28s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,0.14);}"' +
+      '+".askns-drawer.canvas-expanded{width:min(1180px,94vw);}"' +
+      '+".askns-drawer.resizing{transition:none;}"' +
+      '+".askns-drawer-resizer{position:absolute;top:0;left:0;bottom:0;width:6px;cursor:ew-resize;z-index:10;background:transparent;transition:background .15s ease;}"' +
+      '+".askns-drawer-resizer:hover,.askns-drawer.resizing .askns-drawer-resizer{background:rgba(224,90,71,0.55);}"' +
       '+".askns-drawer.open{transform:translateX(0);}"' +
       '+".askns-drawer-frame{flex:1;width:100%;height:100%;border:none;background:#102430;}";' +
       '(doc.head||doc.body).appendChild(st);' +
       'var root=doc.createElement("div");root.id="askns-drawer-root";' +
       'root.innerHTML="<button type=\\"button\\" class=\\"askns-fab\\" id=\\"askns-fab-btn\\" title=\\""+escAttr(cfg.title)+"\\" onclick=\\"if(window.__ASKNS_TOGGLE_DRAWER__)window.__ASKNS_TOGGLE_DRAWER__();\\"><span>"+escAttr(cfg.label)+"</span><span class=\\"askns-fab-badge\\">"+cfg.svg+"</span></button>"' +
       '+"<div class=\\"askns-backdrop\\" id=\\"askns-backdrop\\" onclick=\\"if(window.__ASKNS_CLOSE_DRAWER__)window.__ASKNS_CLOSE_DRAWER__();\\"></div>"' +
-      '+"<aside class=\\"askns-drawer\\" id=\\"askns-drawer\\" aria-label=\\"Ask NetSuite Assistant\\"><iframe id=\\"askns-drawer-frame\\" class=\\"askns-drawer-frame\\" data-src=\\""+escAttr(cfg.drawerUrl)+"\\" title=\\"Ask NetSuite\\"></iframe></aside>";' +
+      '+"<aside class=\\"askns-drawer\\" id=\\"askns-drawer\\" aria-label=\\"Ask NetSuite Assistant\\"><div class=\\"askns-drawer-resizer\\" id=\\"askns-drawer-resizer\\" title=\\"拖动调整宽度\\"></div><iframe id=\\"askns-drawer-frame\\" class=\\"askns-drawer-frame\\" data-src=\\""+escAttr(cfg.drawerUrl)+"\\" title=\\"Ask NetSuite\\"></iframe></aside>";' +
       'doc.body.appendChild(root);' +
       'var sc=doc.createElement("script");sc.id="askns-host-script";sc.textContent=hostCode;doc.body.appendChild(sc);' +
       'return h;' +

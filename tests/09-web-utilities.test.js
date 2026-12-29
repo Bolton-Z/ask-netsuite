@@ -112,3 +112,23 @@ test('askns-app.js renders traceable relative NetSuite links in Canvas tables wi
   assert.equal(/https?:\/\//i.test(helperBody), false, 'resolveCanvasRowLink must use relative paths only (no http(s) URLs)');
 });
 
+test('CSS and JS implement draggable splitter, Ask Oracle side-by-side drawer split, and button contrast fix', () => {
+  const fs = require('node:fs');
+  const css = fs.readFileSync(path.join(webDir, 'askns-styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(webDir, 'askns-app.js'), 'utf8');
+
+  assert.ok(css.includes('.ns-splitter'), 'CSS must define .ns-splitter');
+  assert.ok(css.includes('--canvas-width'), 'CSS must use --canvas-width variable');
+  assert.ok(css.includes('--drawer-chat-width'), 'CSS must use --drawer-chat-width variable');
+  assert.ok(css.includes('body.mode-drawer .ns-shell.canvas-open'), 'CSS must define side-by-side drawer canvas grid');
+  assert.ok(css.includes('body:not(.mode-drawer)'), 'CSS must isolate desktop media queries from expanded drawer');
+  const newBtnMatch = css.match(/\.ns-btn-new\s*\{([^}]*)\}/);
+  assert.ok(newBtnMatch && newBtnMatch[1].includes('var(--accent)'), '.ns-btn-new must use var(--accent) background');
+  assert.ok(!newBtnMatch[1].includes('var(--ink)'), '.ns-btn-new must not use white var(--ink) background');
+
+  assert.ok(appJs.includes('id="ns-canvas-splitter"'), 'askns-app.js must render #ns-canvas-splitter');
+  assert.ok(appJs.includes('ASKNS_DRAWER_RESIZE'), 'askns-app.js must emit ASKNS_DRAWER_RESIZE');
+  assert.ok(appJs.includes('function syncHostDrawerCanvas('), 'askns-app.js must define syncHostDrawerCanvas');
+  assert.ok(appJs.includes('toggle-canvas-wide'), 'askns-app.js must support toggle-canvas-wide action');
+});
+

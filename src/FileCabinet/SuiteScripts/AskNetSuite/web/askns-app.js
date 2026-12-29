@@ -5,6 +5,25 @@
   const root = document.getElementById('askns-root');
   if (BOOT.mode === 'drawer') document.body.classList.add('mode-drawer');
 
+  function loadSavedWidth(key, fallback, min, max) {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(key);
+      const n = Number(raw);
+      if (raw !== null && raw !== '' && !isNaN(n) && n >= min && n <= max) return Math.round(n);
+    } catch (_) {}
+    return fallback;
+  }
+
+  function saveWidth(key, val) {
+    try { if (window.localStorage) window.localStorage.setItem(key, String(Math.round(val))); } catch (_) {}
+  }
+
+  function clearSavedWidth(key) {
+    try { if (window.localStorage) window.localStorage.removeItem(key); } catch (_) {}
+  }
+
+  let lastHostCanvasOpen = null;
+
   const state = {
     booted: false,
     accessDenied: false,
@@ -32,6 +51,8 @@
     canvasOpen: false,
     activeCanvasMsgId: null,
     canvasSort: { key: null, dir: 'asc' },
+    canvasWidth: loadSavedWidth('askns_canvas_width_wb', 520, 340, 1200),
+    drawerChatWidth: loadSavedWidth('askns_drawer_chat_width', 400, 320, 680),
     // Composer state
     draftText: BOOT.initialPrompt || '',
     selectedSkillCode: '',
@@ -315,7 +336,7 @@
         state.messages.push(asst);
         if (asst.canvas) {
           state.activeCanvasMsgId = asst.id;
-          state.canvasOpen = BOOT.mode !== 'drawer';
+          if (BOOT.mode !== 'drawer') state.canvasOpen = true;
           state.canvasSort = { key: null, dir: 'asc' };
         }
       }
@@ -346,7 +367,7 @@
     const cm = getCanvasMessages();
     if (cm.length) {
       state.activeCanvasMsgId = cm[cm.length - 1].id;
-      state.canvasOpen = BOOT.mode !== 'drawer';
+      if (BOOT.mode !== 'drawer') state.canvasOpen = true;
     } else {
       state.canvasOpen = false;
       state.activeCanvasMsgId = null;
@@ -932,7 +953,10 @@
         </div>`
       : `<div class="ns-canvas-hd">
           <div class="ns-canvas-hd-title">📊 ${esc(c.title || 'AI Canvas')}</div>
-          <button type="button" class="ns-icon-btn" data-action="close-canvas" title="${t('关闭', 'Close')}">✕</button>
+          <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+            <button type="button" class="ns-icon-btn" data-action="toggle-canvas-wide" title="${t('宽屏/还原画布', 'Toggle Wide Canvas')}">⇄</button>
+            <button type="button" class="ns-icon-btn" data-action="close-canvas" title="${t('关闭', 'Close')}">✕</button>
+          </div>
         </div>`;
 
     return `<aside class="ns-canvas-pane">
@@ -1213,6 +1237,18 @@
     </tbody></table></div>`;
   }
 
+  function syncHostDrawerCanvas() {
+    if (BOOT.mode !== 'drawer') return;
+    const isOpen = Boolean(state.canvasOpen && getActiveCanvas());
+    if (isOpen === lastHostCanvasOpen) return;
+    lastHostCanvasOpen = isOpen;
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'ASKNS_DRAWER_RESIZE', canvasOpen: isOpen }, window.location.origin);
+      }
+    } catch (_) {}
+  }
+
   function render() {
     if (!state.booted) {
       root.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--muted);gap:8px;"><span class="ns-spinner"></span><span>Loading Ask NetSuite…</span></div>`;
@@ -1234,10 +1270,14 @@
       : '';
     const activeSkill = state.skills.find((s) => s.skill_code === state.selectedSkillCode);
 
-    const shellClass = 'ns-shell' + (state.canvasOpen && getActiveCanvas() ? ' canvas-open' : '');
+    const hasCanvas = Boolean(state.canvasOpen && getActiveCanvas());
+    const shellClass = 'ns-shell' + (hasCanvas ? ' canvas-open' : '');
     const modalHtml = state.modal === 'prefs' ? renderPrefsModal() : (state.modal === 'admin' ? renderAdminModal() : '');
 
     const isDrawer = BOOT.mode === 'drawer';
+    const shellStyle = hasCanvas
+      ? (isDrawer ? `--drawer-chat-width:${state.drawerChatWidth}px;` : `--canvas-width:${state.canvasWidth}px;`)
+      : '';
     const topbarHtml = isDrawer
       ? `<header class="ns-topbar">
           <div class="ns-topbar-left">
@@ -1246,7 +1286,7 @@
             <span class="ns-topbar-title">${esc(state.activeSession ? state.activeSession.title : t('新聊天', 'New Chat'))}</span>
           </div>
           <div class="ns-topbar-right">
-            ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost" style="flex:0;" data-action="toggle-canvas">📊</button>` : ''}
+            ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost${hasCanvas ? ' active' : ''}" style="flex:0;" data-action="toggle-canvas" title="${t('展开/收起画布', 'Toggle Canvas')}">📊</button>` : ''}
             <button type="button" class="ns-oracle-icon-btn" data-action="toggle-sidebar" title="${t('技能列表', 'Skills')}">${ICONS.menu}</button>
             <button type="button" class="ns-oracle-icon-btn" data-action="expand-workbench" title="${t('展开完整工作台', 'Expand to Workbench')}">${ICONS.expand}</button>
             <button type="button" class="ns-oracle-icon-btn" data-action="close-drawer" title="${t('收起抽屉', 'Close Drawer')}">${ICONS.collapse}</button>
@@ -1261,7 +1301,7 @@
           <div class="ns-topbar-right">
             <span class="ns-user-pill">${esc(state.user.name || '')}</span>
             <button type="button" class="ns-btn-ghost" style="flex:0;" data-action="toggle-lang">${isZh() ? 'EN' : '中文'}</button>
-            ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost" style="flex:0;" data-action="toggle-canvas">📊 Canvas</button>` : ''}
+            ${getActiveCanvas() ? `<button type="button" class="ns-btn-ghost${hasCanvas ? ' active' : ''}" style="flex:0;" data-action="toggle-canvas">📊 Canvas</button>` : ''}
           </div>
         </header>`;
 
@@ -1321,7 +1361,7 @@
           </div>
         </div>`;
 
-    root.innerHTML = `<div class="${shellClass}">
+    root.innerHTML = `<div class="${shellClass}"${shellStyle ? ` style="${shellStyle}"` : ''}>
       ${renderSidebar()}
       <main class="ns-main">
         ${topbarHtml}
@@ -1330,8 +1370,10 @@
         </div>
         ${composerHtml}
       </main>
+      ${hasCanvas ? `<div class="ns-splitter" id="ns-canvas-splitter" role="separator" aria-orientation="vertical" tabindex="0" title="${t('左右拖动调整画布宽度（双击重置）', 'Drag to resize canvas (double-click to reset)')}"><span class="ns-splitter-grip"></span></div>` : ''}
       ${renderCanvasPane()}
     </div>${modalHtml}`;
+    syncHostDrawerCanvas();
   }
 
   // --- Event Delegation ---
@@ -1410,6 +1452,16 @@
     if (act === 'open-canvas') { state.activeCanvasMsgId = target.dataset.msg; state.canvasOpen = true; render(); return; }
     if (act === 'close-canvas') { state.canvasOpen = false; render(); return; }
     if (act === 'toggle-canvas') { state.canvasOpen = !state.canvasOpen; render(); return; }
+    if (act === 'toggle-canvas-wide') {
+      const shell = root.querySelector('.ns-shell');
+      const wideW = Math.max(680, Math.round((window.innerWidth - 252) * 0.62));
+      const nextW = state.canvasWidth >= wideW - 30 ? 520 : Math.min(1200, wideW);
+      state.canvasWidth = nextW;
+      saveWidth('askns_canvas_width_wb', nextW);
+      if (shell) shell.style.setProperty('--canvas-width', `${nextW}px`);
+      else render();
+      return;
+    }
     if (act === 'sort-canvas') {
       const k = target.dataset.key;
       if (state.canvasSort.key === k) state.canvasSort.dir = state.canvasSort.dir === 'asc' ? 'desc' : 'asc';
@@ -1678,6 +1730,70 @@
       ev.preventDefault();
       sendMessage();
     }
+  });
+
+  // --- Draggable Chat / Canvas Splitter (pointer drag + double-click reset) ---
+  root.addEventListener('pointerdown', (ev) => {
+    const splitter = ev.target.closest('#ns-canvas-splitter');
+    if (!splitter) return;
+    ev.preventDefault();
+    const shell = root.querySelector('.ns-shell');
+    if (!shell) return;
+    const isDrawer = BOOT.mode === 'drawer';
+    const rightEl = isDrawer ? root.querySelector('.ns-main') : root.querySelector('.ns-canvas-pane');
+    if (!rightEl) return;
+    const shellW = shell.getBoundingClientRect().width;
+    const startX = ev.clientX;
+    const startRightW = rightEl.getBoundingClientRect().width;
+    document.body.classList.add('ns-resizing');
+    splitter.classList.add('dragging');
+
+    const onMove = (e) => {
+      const dx = e.clientX - startX;
+      if (isDrawer) {
+        const minW = 320;
+        const maxW = Math.max(360, Math.floor(shellW - 340));
+        const nextW = Math.max(minW, Math.min(maxW, Math.round(startRightW - dx)));
+        state.drawerChatWidth = nextW;
+        shell.style.setProperty('--drawer-chat-width', `${nextW}px`);
+      } else {
+        const minW = 340;
+        const maxW = Math.max(420, Math.floor(shellW - 252 - 300));
+        const nextW = Math.max(minW, Math.min(maxW, Math.round(startRightW - dx)));
+        state.canvasWidth = nextW;
+        shell.style.setProperty('--canvas-width', `${nextW}px`);
+      }
+    };
+
+    const onUp = () => {
+      document.body.classList.remove('ns-resizing');
+      splitter.classList.remove('dragging');
+      if (isDrawer) saveWidth('askns_drawer_chat_width', state.drawerChatWidth);
+      else saveWidth('askns_canvas_width_wb', state.canvasWidth);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+
+  root.addEventListener('dblclick', (ev) => {
+    const splitter = ev.target.closest('#ns-canvas-splitter');
+    if (!splitter) return;
+    const shell = root.querySelector('.ns-shell');
+    if (BOOT.mode === 'drawer') {
+      state.drawerChatWidth = 400;
+      clearSavedWidth('askns_drawer_chat_width');
+      if (shell) shell.style.setProperty('--drawer-chat-width', '400px');
+    } else {
+      state.canvasWidth = 520;
+      clearSavedWidth('askns_canvas_width_wb');
+      if (shell) shell.style.setProperty('--canvas-width', '520px');
+    }
+    showToast(t('已重置画布宽度', 'Canvas width reset'));
   });
 
   // --- Iframe postMessage Bridge (Scheme A Drawer & Scheme B Chrome Extension) ---

@@ -126,6 +126,9 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.ok(portlet.html.includes('name="prompt"'));
   assert.ok(portlet.html.includes('askns-fab-btn'), 'Portlet must inject floating launcher on Home Dashboard');
   assert.ok(portlet.html.includes('askns-drawer-frame'), 'Portlet must inject slide-over drawer iframe');
+  assert.ok(portlet.html.includes('ASKNS_DRAWER_RESIZE'), 'Portlet must handle ASKNS_DRAWER_RESIZE');
+  assert.ok(portlet.html.includes('canvas-expanded'), 'Portlet must style canvas-expanded drawer');
+  assert.ok(portlet.html.includes('askns-drawer-resizer'), 'Portlet must inject left-edge drawer resizer');
   assert.ok(portlet.html.includes('askns-host-script'), 'Portlet must inject native host dock script');
   assert.ok(portlet.html.includes('onclick=\\"if(window.__ASKNS_TOGGLE_DRAWER__)'), 'FAB must use inline onclick handler');
   const scriptMatch = portlet.html.match(/<script>([\s\S]*?)<\/script>/);
@@ -166,6 +169,9 @@ test('all 5 entrypoints execute cleanly against mock NetSuite runtime', () => {
   assert.equal(added[0].id, 'custpage_askns_drawer');
   assert.ok(added[0].defaultValue.includes('askns-fab-btn'));
   assert.ok(added[0].defaultValue.includes('SO-2026-1001'));
+  assert.ok(added[0].defaultValue.includes('ASKNS_DRAWER_RESIZE'), 'UE drawer must handle ASKNS_DRAWER_RESIZE');
+  assert.ok(added[0].defaultValue.includes('canvas-expanded'), 'UE drawer must style canvas-expanded drawer');
+  assert.ok(added[0].defaultValue.includes('askns-drawer-resizer'), 'UE drawer must inject left-edge drawer resizer');
   assert.ok(!added[0].defaultValue.includes('askns-drawer-hd'), 'UE drawer should not render redundant double header');
 
   // Customer record extracts companyname instead of empty entity text
