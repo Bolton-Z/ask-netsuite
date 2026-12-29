@@ -91,11 +91,11 @@ function createInitialState() {
   ];
 
   const items = [
-    { id: 701, itemid: 'SKU-IOT-100', displayname: '工业物联网网关 Pro', itemtype: 'InvtPart', baseprice: 2800, averagecost: 1520, reorderpoint: 50, quantityonhand: 142, quantityavailable: 98, subsidiary: 1 },
-    { id: 702, itemid: 'SKU-SEN-200', displayname: '高精度温湿度传感器', itemtype: 'InvtPart', baseprice: 420, averagecost: 210, reorderpoint: 200, quantityonhand: 35, quantityavailable: 12, subsidiary: 1 },
-    { id: 703, itemid: 'SKU-PWR-300', displayname: '冗余工业电源模块 24V', itemtype: 'InvtPart', baseprice: 680, averagecost: 360, reorderpoint: 80, quantityonhand: -4, quantityavailable: -10, subsidiary: 2 },
-    { id: 704, itemid: 'SKU-CAB-400', displayname: '屏蔽工业总线电缆 50m', itemtype: 'InvtPart', baseprice: 310, averagecost: 145, reorderpoint: 120, quantityonhand: 480, quantityavailable: 410, subsidiary: 1 },
-    { id: 705, itemid: 'SKU-SVC-900', displayname: '现场实施与运维服务', itemtype: 'Service', baseprice: 8000, averagecost: 0, reorderpoint: 0, quantityonhand: 0, quantityavailable: 0, subsidiary: 1 }
+    { id: 701, itemid: 'SKU-IOT-100', displayname: '工业物联网网关 Pro', itemtype: 'InvtPart', baseprice: 2800, averagecost: 1520, reorderpoint: 50, quantityonhand: 142, quantityavailable: 98, subsidiary: 1, isinactive: 'F' },
+    { id: 702, itemid: 'SKU-SEN-200', displayname: '高精度温湿度传感器', itemtype: 'InvtPart', baseprice: 420, averagecost: 210, reorderpoint: 200, quantityonhand: 35, quantityavailable: 12, subsidiary: 1, isinactive: 'F' },
+    { id: 703, itemid: 'SKU-PWR-300', displayname: '冗余工业电源模块 24V', itemtype: 'InvtPart', baseprice: 680, averagecost: 360, reorderpoint: 80, quantityonhand: -4, quantityavailable: -10, subsidiary: 2, isinactive: 'F' },
+    { id: 704, itemid: 'SKU-CAB-400', displayname: '屏蔽工业总线电缆 50m', itemtype: 'InvtPart', baseprice: 310, averagecost: 145, reorderpoint: 120, quantityonhand: 480, quantityavailable: 410, subsidiary: 1, isinactive: 'F' },
+    { id: 705, itemid: 'SKU-SVC-900', displayname: '现场实施与运维服务', itemtype: 'Service', baseprice: 8000, averagecost: 0, reorderpoint: 0, quantityonhand: 0, quantityavailable: 0, subsidiary: 1, isinactive: 'F' }
   ];
 
   const inventorybalance = [

@@ -6,35 +6,59 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
   const FORBIDDEN_LIFECYCLE = /\b(void|close|delete|remove_record)\b/i;
 
   function getRecordDetail({ recordType, recordId }) {
-    const type = String(recordType || '').toLowerCase();
-    const rec = record.load({ type, id: recordId });
-    const fields = {};
-    for (const f of rec.getFields ? rec.getFields() : []) {
-      const val = rec.getValue({ fieldId: f });
-      if (val !== null && val !== undefined && typeof val !== 'object') fields[f] = val;
-    }
-    const items = [];
     try {
-      const count = rec.getLineCount({ sublistId: 'item' });
-      for (let i = 0; i < Math.min(count, 50); i++) {
-        items.push({
-          line: i,
-          item: rec.getSublistValue({ sublistId: 'item', fieldId: 'item', line: i }),
-          itemname: rec.getSublistValue({ sublistId: 'item', fieldId: 'itemname', line: i }),
-          quantity: rec.getSublistValue({ sublistId: 'item', fieldId: 'quantity', line: i }),
-          rate: rec.getSublistValue({ sublistId: 'item', fieldId: 'rate', line: i }),
-          amount: rec.getSublistValue({ sublistId: 'item', fieldId: 'amount', line: i })
-        });
+      const type = String(recordType || '').toLowerCase();
+      const rec = record.load({ type, id: recordId });
+      const fields = {};
+      for (const f of rec.getFields ? rec.getFields() : []) {
+        const val = rec.getValue({ fieldId: f });
+        if (val !== null && val !== undefined && typeof val !== 'object') fields[f] = val;
       }
-    } catch (_) { /* no item sublist */ }
-    return {
-      ok: true,
-      recordType: type,
-      recordId: String(recordId),
-      url: url.resolveRecord({ recordType: type, recordId: String(recordId) }),
-      fields,
-      items
-    };
+      let statusText = fields.status || '';
+      try {
+        if (typeof rec.getText === 'function') {
+          statusText = rec.getText({ fieldId: 'status' }) || statusText;
+        }
+      } catch (_) {}
+      let entityText = fields.entityname || '';
+      try {
+        if (typeof rec.getText === 'function') {
+          entityText = rec.getText({ fieldId: 'entity' }) || entityText;
+        }
+      } catch (_) {}
+      const items = [];
+      try {
+        const count = rec.getLineCount({ sublistId: 'item' });
+        for (let i = 0; i < Math.min(count, 50); i++) {
+          items.push({
+            line: i,
+            item: rec.getSublistValue({ sublistId: 'item', fieldId: 'item', line: i }),
+            itemname: rec.getSublistValue({ sublistId: 'item', fieldId: 'itemname', line: i }),
+            quantity: rec.getSublistValue({ sublistId: 'item', fieldId: 'quantity', line: i }),
+            rate: rec.getSublistValue({ sublistId: 'item', fieldId: 'rate', line: i }),
+            amount: rec.getSublistValue({ sublistId: 'item', fieldId: 'amount', line: i })
+          });
+        }
+      } catch (_) { /* no item sublist */ }
+      return {
+        ok: true,
+        recordType: type,
+        recordId: String(recordId),
+        tranid: fields.tranid || '',
+        status: statusText,
+        entityText,
+        url: url.resolveRecord({ recordType: type, recordId: String(recordId) }),
+        fields,
+        items
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        recordType: String(recordType || '').toLowerCase(),
+        recordId: String(recordId || ''),
+        error: e.message || String(e)
+      };
+    }
   }
 
   const PROBE_TXN_TYPES = new Set([
@@ -121,10 +145,39 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
           autoFilledDefaults.push({ field: f, value: val, label });
         }
       }
+
+      const missingMandatoryFields = [];
+      const seenMissing = new Set();
+      const extraCheckFields = ['subsidiary', 'currency', 'terms', 'account', 'transferlocation'];
+      let dynamicFields = [];
+      try { dynamicFields = typeof probe.getFields === 'function' ? (probe.getFields() || []) : []; } catch (_) {}
+      const scanList = extraCheckFields.concat(dynamicFields.filter((id) => !extraCheckFields.includes(id) && !['location', 'department', 'class'].includes(id)).slice(0, 60));
+      for (const mf of scanList) {
+        if (missingMandatoryFields.length >= 12 || seenMissing.has(mf)) continue;
+        if (fields[mf] !== undefined && fields[mf] !== null && fields[mf] !== '') continue;
+        let mfObj = null;
+        try { mfObj = typeof probe.getField === 'function' ? probe.getField({ fieldId: mf }) : null; } catch (_) {}
+        if (!mfObj || !mfObj.isMandatory) continue;
+        let mv = null;
+        try { mv = probe.getValue({ fieldId: mf }); } catch (_) {}
+        if (mv !== null && mv !== undefined && mv !== '') continue;
+        seenMissing.add(mf);
+        let sampleOptions = [];
+        try {
+          if (typeof mfObj.getSelectOptions === 'function') {
+            sampleOptions = (mfObj.getSelectOptions() || [])
+              .filter((o) => o && o.value !== '' && o.value !== null && o.value !== undefined)
+              .slice(0, 5)
+              .map((o) => ({ id: coerceOptionId(o.value), name: String(o.text || o.value) }));
+          }
+        } catch (_) {}
+        missingMandatoryFields.push({ fieldId: mf, label: String(mfObj.label || mf), sampleOptions });
+      }
+      return { autoFilledDefaults, availableLocations, fieldLabels, missingMandatoryFields };
     } catch (_) {
       // Never block approval card creation if dynamic probe fails
     }
-    return { autoFilledDefaults, availableLocations, fieldLabels };
+    return { autoFilledDefaults, availableLocations, fieldLabels, missingMandatoryFields: [] };
   }
 
   function proposeCreateRecord(args, ctx) {
@@ -155,6 +208,9 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
       const note = probeResult.autoFilledDefaults.map((d) => `${d.field}=${d.label}(#${d.value})`).join('、');
       summary = `${summary}（已自动预选该子公司可用字段：${note}；如需更换请告知）`;
     }
+    if (probeResult.missingMandatoryFields && probeResult.missingMandatoryFields.length > 0) {
+      summary = `${summary} [注意：可能仍缺必填字段 ${probeResult.missingMandatoryFields.map((m) => m.fieldId).join(', ')}]`;
+    }
     const pa = actionManager.createPendingAction({
       currentUser: ctx.currentUser,
       sessionId: ctx.sessionId,
@@ -171,6 +227,7 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     const out = { ok: true, pendingAction: pa };
     if (probeResult.autoFilledDefaults.length > 0) out.autoFilledDefaults = probeResult.autoFilledDefaults;
     if (probeResult.availableLocations.length > 0) out.availableLocations = probeResult.availableLocations;
+    if (probeResult.missingMandatoryFields && probeResult.missingMandatoryFields.length > 0) out.missingMandatoryFields = probeResult.missingMandatoryFields;
     return out;
   }
 
@@ -291,8 +348,87 @@ define(['N/record', 'N/search', 'N/url', '../core/action_manager'], (record, sea
     return { ok: true, pendingAction: pa, dryRunCount: dryRunRows.length };
   }
 
+  function describeRecordFields({ recordType, entityId, subsidiaryId } = {}) {
+    const recType = String(recordType || '').toLowerCase().trim();
+    if (!recType || !actionManager.isAllowedRecordType(recType)) {
+      return { ok: false, error: `不支持的记录类型: ${recType || '(empty)'}` };
+    }
+    try {
+      const probe = record.create({ type: recType, isDynamic: true });
+      if (entityId !== undefined && entityId !== null && entityId !== '') {
+        try {
+          probe.setValue({ fieldId: 'entity', value: actionManager.coerceFieldValue ? actionManager.coerceFieldValue('entity', entityId) : entityId });
+        } catch (_) {}
+      }
+      if (subsidiaryId !== undefined && subsidiaryId !== null && subsidiaryId !== '') {
+        try {
+          const nextSub = actionManager.coerceFieldValue ? actionManager.coerceFieldValue('subsidiary', subsidiaryId) : subsidiaryId;
+          const curSub = probe.getValue({ fieldId: 'subsidiary' });
+          if (curSub === null || curSub === undefined || String(curSub) !== String(nextSub)) {
+            probe.setValue({ fieldId: 'subsidiary', value: nextSub });
+          }
+        } catch (_) {}
+      }
+
+      const keyOrder = ['entity', 'subsidiary', 'location', 'department', 'class', 'currency', 'terms', 'trandate', 'memo', 'account', 'transferlocation'];
+      const dynamicIds = typeof probe.getFields === 'function' ? (probe.getFields() || []) : [];
+      const customMandatoryCandidates = dynamicIds.filter((id) => !keyOrder.includes(id) && String(id).startsWith('cust')).slice(0, 60);
+      const inspectIds = keyOrder.concat(customMandatoryCandidates);
+
+      const mandatoryFields = [];
+      const optionalKeyFields = [];
+      const availableLocations = [];
+      const seen = new Set();
+
+      for (const fieldId of inspectIds) {
+        if (seen.has(fieldId)) continue;
+        seen.add(fieldId);
+        let fld = null;
+        try { fld = typeof probe.getField === 'function' ? probe.getField({ fieldId }) : null; } catch (_) {}
+        if (!fld) continue;
+        let opts = [];
+        try {
+          if (typeof fld.getSelectOptions === 'function') {
+            opts = (fld.getSelectOptions() || [])
+              .filter((o) => o && o.value !== '' && o.value !== null && o.value !== undefined)
+              .map((o) => ({ id: coerceOptionId(o.value), name: String(o.text || o.value) }));
+          }
+        } catch (_) {}
+        if (fieldId === 'location') {
+          for (const o of opts.slice(0, 20)) availableLocations.push(o);
+        }
+        let defaultValue = null;
+        try { defaultValue = probe.getValue({ fieldId }); } catch (_) {}
+        const info = {
+          fieldId,
+          label: String(fld.label || fieldId),
+          isMandatory: Boolean(fld.isMandatory),
+          defaultValue: (defaultValue !== undefined && defaultValue !== null && typeof defaultValue !== 'object') ? defaultValue : null,
+          sampleOptions: opts.slice(0, 8)
+        };
+        if (fld.isMandatory && mandatoryFields.length < 20) {
+          mandatoryFields.push(info);
+        } else if (keyOrder.includes(fieldId)) {
+          optionalKeyFields.push(info);
+        }
+      }
+
+      return {
+        ok: true,
+        recordType: recType,
+        mandatoryFields,
+        optionalKeyFields,
+        availableLocations,
+        sublists: ['item', 'expense', 'line']
+      };
+    } catch (e) {
+      return { ok: false, recordType: recType, error: e.message || String(e) };
+    }
+  }
+
   return {
     getRecordDetail,
+    describeRecordFields,
     proposeCreateRecord,
     proposeTransformRecord,
     proposeUpdateRecord,

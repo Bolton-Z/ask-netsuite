@@ -2,7 +2,7 @@
  * @NApiVersion 2.1
  * @NModuleScope SameAccount
  */
-define(['N/query', 'N/runtime', '../core/sdf_generator', '../core/action_manager', '../core/config_service'], (query, runtime, sdfGen, actionManager, configService) => {
+define(['N/query', 'N/search', 'N/runtime', '../core/sdf_generator', '../core/action_manager', '../core/config_service'], (query, search, runtime, sdfGen, actionManager, configService) => {
   function requireAdminStudio(ctx) {
     if (!ctx.rolePolicy || !ctx.rolePolicy.can_admin_studio) {
       return { ok: false, code: 'FORBIDDEN', error: '需要管理员或 Admin Studio 权限才能使用此工具。' };
@@ -51,16 +51,74 @@ define(['N/query', 'N/runtime', '../core/sdf_generator', '../core/action_manager
     const denied = requireAdminStudio(ctx);
     if (denied) return denied;
     const safeLimit = Math.min(50, Math.max(1, Number(limit || 20)));
-    const sql = scriptId
-      ? `SELECT id, scriptid, type, date, title, detail FROM scriptnote WHERE scriptid = '${String(scriptId).replace(/[^a-zA-Z0-9_]/g, '')}' ORDER BY id DESC FETCH FIRST ${safeLimit} ROWS ONLY`
-      : `SELECT id, scriptid, type, date, title, detail FROM scriptnote ORDER BY id DESC FETCH FIRST ${safeLimit} ROWS ONLY`;
+    const cleanScript = String(scriptId || '').replace(/[^a-zA-Z0-9_\-]/g, '');
+    const isSim = configService.isLocalSimulator();
+
     let rows = [];
-    try {
-      rows = query.runSuiteQL({ query: sql }).asMappedResults();
-    } catch (e) {
-      return { ok: false, error: e.message };
+    let usedSql = '';
+    const errors = [];
+
+    if (isSim) {
+      usedSql = cleanScript
+        ? `SELECT id, scriptid, type, date, title, detail FROM scriptnote WHERE scriptid = '${cleanScript}' ORDER BY id DESC FETCH FIRST ${safeLimit} ROWS ONLY`
+        : `SELECT id, scriptid, type, date, title, detail FROM scriptnote ORDER BY id DESC FETCH FIRST ${safeLimit} ROWS ONLY`;
+      try {
+        rows = query.runSuiteQL({ query: usedSql }).asMappedResults();
+      } catch (e) {
+        return { ok: false, error: e.message, sql: usedSql };
+      }
+    } else {
+      const whereJoin = cleanScript
+        ? `WHERE UPPER(s.scriptid) LIKE UPPER('%${cleanScript}%') OR UPPER(s.name) LIKE UPPER('%${cleanScript}%')`
+        : '';
+      const sql1 = `SELECT sn.internalid AS id, s.scriptid, s.name AS scriptname, BUILTIN.DF(sn.type) AS type, sn.date, sn.title, sn.detail FROM scriptnote sn LEFT JOIN script s ON s.id = sn.scripttype ${whereJoin} ORDER BY sn.internalid DESC FETCH FIRST ${safeLimit} ROWS ONLY`;
+      const sql2 = `SELECT sn.scripttype, BUILTIN.DF(sn.type) AS type, sn.date, sn.title, sn.detail FROM scriptnote sn ORDER BY sn.date DESC FETCH FIRST ${safeLimit} ROWS ONLY`;
+      try {
+        usedSql = sql1;
+        rows = query.runSuiteQL({ query: sql1 }).asMappedResults();
+      } catch (e1) {
+        errors.push(`tier1: ${e1.message}`);
+        try {
+          usedSql = sql2;
+          rows = query.runSuiteQL({ query: sql2 }).asMappedResults();
+        } catch (e2) {
+          errors.push(`tier2: ${e2.message}`);
+          try {
+            usedSql = 'N/search(scriptnote)';
+            const colNames = ['type', 'date', 'title', 'detail'];
+            const cols = colNames.map((n) => (search.createColumn ? search.createColumn({ name: n }) : n));
+            const sObj = search.create({ type: 'scriptnote', filters: [], columns: cols });
+            const range = sObj.run().getRange({ start: 0, end: safeLimit });
+            rows = range.map((r) => {
+              const obj = { id: r.id };
+              for (let i = 0; i < colNames.length; i++) {
+                const name = colNames[i];
+                let val = null;
+                try { val = r.getValue(cols[i]); } catch (_) {
+                  try { val = r.getValue(name); } catch (__) { val = null; }
+                }
+                obj[name] = val;
+              }
+              return obj;
+            });
+          } catch (e3) {
+            errors.push(`tier3: ${e3.message}`);
+            return { ok: false, error: errors.join(' | '), sql: usedSql };
+          }
+        }
+      }
     }
-    return { ok: true, count: rows.length, logs: rows };
+
+    return {
+      ok: true,
+      count: rows.length,
+      logs: rows,
+      rows,
+      rowCount: rows.length,
+      title: '脚本执行日志诊断',
+      sql: usedSql,
+      lookupErrors: errors.length ? errors : undefined
+    };
   }
 
   function proposeSidecarDeploy({ pack, mode = 'validate' }, ctx) {

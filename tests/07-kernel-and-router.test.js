@@ -195,3 +195,65 @@ test('unmatched tool result (matched: false) does not auto-build AI Canvas', () 
   assert.equal(res.data.assistantMessage.canvas, null);
 });
 
+test('inventory prompt routes to get_inventory_exceptions and self-heals from failed run_suiteql', () => {
+  const { env, router } = setup();
+  let callNum = 0;
+  let offeredRound1 = [];
+  env.setLlmHandler((opts) => {
+    callNum++;
+    if (callNum === 1) {
+      offeredRound1 = (opts.tools || []).map((t) => t.name);
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'run_suiteql', parameters: { sql: "SELECT * FROM inventorybalance WHERE status = 'LOW'" } }],
+        chatHistory: [{ role: 'USER', text: 'inv' }, { role: 'CHATBOT', text: '' }]
+      };
+    }
+    if (callNum === 2) {
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'get_inventory_exceptions', parameters: {} }],
+        chatHistory: [{ role: 'USER', text: 'inv' }, { role: 'CHATBOT', text: '' }]
+      };
+    }
+    return {
+      text: '已通过内置库存预警工具排查出负库存与低库存商品。',
+      model: opts.modelFamily,
+      toolCalls: [],
+      citations: []
+    };
+  });
+  const res = router.handleRequest({ action: 'chat_send', payload: { message: '排查当前所有负库存和低库存预警商品并生成看板' } });
+  assert.equal(res.ok, true);
+  assert.ok(offeredRound1.includes('get_inventory_exceptions'), 'get_inventory_exceptions must be offered for inventory prompt');
+  assert.equal(res.data.explanation.toolRounds, 2);
+  assert.equal(res.data.explanation.toolTrace[1].name, 'get_inventory_exceptions');
+  assert.equal(res.data.explanation.toolTrace[1].ok, true);
+  assert.ok(res.data.canvas);
+});
+
+test('skill_manager overlays updated SYSTEM_SKILLS over stale persisted system records', () => {
+  const env = createMockNsEnv();
+  const loader = createAmdLoader({ baseDir, mocks: env.modules });
+  const cfg = loader.load('core/config_service');
+  const skills = loader.load('core/skill_manager');
+  cfg.initializeDefaults(() => skills.seedSystemSkills());
+  const recMod = env.modules['N/record'];
+  // Corrupt persisted wh_inv_exceptions and sales_so_to_inv to mimic stale records on TD3134567
+  const list = env.state.customRecords.customrecord_askns_skill || [];
+  const staleInv = list.find((r) => r.custrecord_askns_sk_code === 'wh_inv_exceptions');
+  const staleSo = list.find((r) => r.custrecord_askns_sk_code === 'sales_so_to_inv');
+  assert.ok(staleInv && staleSo && recMod);
+  staleInv.custrecord_askns_sk_inst = 'OLD: Query inventorybalance for status IN (LOW, NEGATIVE)';
+  staleSo.custrecord_askns_sk_hint = '把 SO-2026-1001（ID 1001）转换为发票草稿';
+
+  const admin = env.state.users.find((u) => u.isAdmin);
+  const fetched = skills.listSkillsForUser(admin, cfg.getEffectiveRolePolicy(admin));
+  const inv = fetched.find((s) => s.skill_code === 'wh_inv_exceptions');
+  const so = fetched.find((s) => s.skill_code === 'sales_so_to_inv');
+  assert.ok(inv.instructions.includes('get_inventory_exceptions'));
+  assert.equal(inv.instructions.includes('OLD:'), false);
+  assert.equal(so.prompt_hint.includes('SO-2026-1001'), false);
+});

@@ -190,3 +190,13 @@ test('proposeCreateRecord auto-probes subsidiary-scoped SO location, resolves na
   assert.equal(created2.items[0].location, 3);
 });
 
+test('describeRecordFields inspects mandatory fields and subsidiary-scoped locations without saving', () => {
+  const { recTools } = setup();
+  const res = recTools.describeRecordFields({ recordType: 'salesorder', entityId: 501 });
+  assert.equal(res.ok, true);
+  assert.equal(res.recordType, 'salesorder');
+  assert.ok(res.mandatoryFields.some((f) => f.fieldId === 'location'));
+  assert.deepEqual([...res.availableLocations.map((l) => l.name)], ['上海主仓', '苏州备品仓']);
+  assert.ok(res.sublists.includes('item'));
+});
+

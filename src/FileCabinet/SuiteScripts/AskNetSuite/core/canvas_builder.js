@@ -68,14 +68,25 @@ define([], () => {
     foreigntotal: '金额',
     amountremaining: '未结金额',
     foreignamountunpaid: '未结金额',
+    amount_unpaid: '未结金额',
     balance: '余额',
     overduebalance: '逾期余额',
     qty_ordered: '数量',
     quantity: '数量',
+    quantityonhand: '在手库存',
+    quantityavailable: '可用库存',
+    quantitycommitted: '已占用',
+    reorderpoint: '安全库存',
     days_overdue: '逾期天数',
     tranid: '单号',
     companyname: '名称',
     entityname: '名称',
+    displayname: '名称',
+    customer: '客户',
+    vendor: '供应商',
+    locationname: '仓库',
+    periodname: '会计期间',
+    aging_bucket: '账龄区间',
     itemname: '商品',
     itemid: '商品'
   };
@@ -88,9 +99,9 @@ define([], () => {
   function buildAutoCanvasFromQuery({ title, summary, rows, sql, previousVersion = 0, labelKey, valueKey }) {
     if (!Array.isArray(rows) || rows.length === 0) return null;
     const keys = Object.keys(rows[0]);
-    const numericKeys = keys.filter((k) => rows.some((r) => typeof r[k] === 'number' && !isNaN(r[k])) && !/(^id$|_id$|^entity$|^item$|^subsidiary$)/i.test(k));
+    const numericKeys = keys.filter((k) => rows.some((r) => typeof r[k] === 'number' && !isNaN(r[k])) && !/(^id$|_id$|^entity$|^item$|^subsidiary$|^location$|^currency$|^department$|^class$|^terms$)/i.test(k));
     const textKeys = keys.filter((k) => !numericKeys.includes(k));
-    const preferredLabels = ['tranid', 'companyname', 'entityname', 'itemname', 'itemid', 'periodname', 'name', 'title', 'type', 'status'];
+    const preferredLabels = ['tranid', 'companyname', 'entityname', 'customer', 'vendor', 'displayname', 'itemname', 'itemid', 'locationname', 'periodname', 'aging_bucket', 'name', 'title', 'type', 'status'];
     const preferredLblKey = preferredLabels.map((p) => keys.find((k) => k.toLowerCase() === p)).find(Boolean);
     const lblKey = labelKey || preferredLblKey || textKeys.find((k) => !/(^id$|_id$)/i.test(k)) || textKeys[0] || keys[0];
     const valKey = valueKey || numericKeys.find((k) => /amount|total|remaining|balance|qty|quantity|days/i.test(k)) || numericKeys[0];

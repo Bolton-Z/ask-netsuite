@@ -73,3 +73,35 @@ test('proposeSidecarDeploy hard-blocks PRODUCTION environment and non-admin user
   const ok = adminTools.proposeSidecarDeploy({ pack, mode: 'validate' }, { currentUser: adminUser, rolePolicy: cfg.getEffectiveRolePolicy(adminUser), sessionId: 's1' });
   assert.equal(ok.ok, true);
 });
+
+test('diagnoseScriptLogs uses real NetSuite scriptnote LEFT JOIN script schema and falls back cleanly', () => {
+  const { env, cfg, adminTools, adminUser } = setup();
+  const ctx = { currentUser: adminUser, rolePolicy: cfg.getEffectiveRolePolicy(adminUser), sessionId: 's-diag' };
+
+  // Simulator path
+  const simLogs = adminTools.diagnoseScriptLogs({ limit: 5 }, ctx);
+  assert.equal(simLogs.ok, true);
+  assert.ok(simLogs.count >= 1);
+
+  // Real NetSuite path
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  const queries = [];
+  env.modules['N/query'].runSuiteQL = ({ query }) => {
+    queries.push(query);
+    return { asMappedResults: () => [{ id: 100, scriptid: 'customscript_demo', type: 'ERROR', date: '2026-12-28', title: 'Boom', detail: 'Test' }] };
+  };
+  try {
+    const realLogs = adminTools.diagnoseScriptLogs({ scriptId: 'demo', limit: 10 }, ctx);
+    assert.equal(realLogs.ok, true);
+    assert.ok(queries[0].includes('LEFT JOIN script s ON s.id = sn.scripttype'));
+    assert.equal(queries[0].includes('WHERE scriptid ='), false);
+    assert.equal(realLogs.count, 1);
+    assert.equal(realLogs.rows.length, 1);
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+});
+

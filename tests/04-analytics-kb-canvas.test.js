@@ -256,3 +256,142 @@ test('searchRecords supports location and subsidiary instead of falling back to 
   assert.ok(subs.sql.includes('FROM subsidiary'));
   assert.ok(subs.rowCount >= 3);
 });
+
+test('sql_guard rewrites NOW/CURRENT_DATE/IFNULL/ILIKE/NULL comparisons outside strings', () => {
+  const { sqlGuard } = setup();
+  const rw = sqlGuard.validateAndNormalizeSql("SELECT IFNULL(total, 0) FROM transaction WHERE duedate < NOW() AND trandate < CURRENT_DATE AND memo ILIKE '%test%' AND memo != NULL AND other = NULL");
+  assert.equal(rw.ok, true);
+  assert.ok(rw.sql.includes('NVL(total, 0)'));
+  assert.ok(rw.sql.includes('duedate < SYSDATE'));
+  assert.ok(rw.sql.includes('trandate < SYSDATE'));
+  assert.ok(rw.sql.includes('memo LIKE'));
+  assert.ok(rw.sql.includes('memo IS NOT NULL'));
+  assert.ok(rw.sql.includes('other IS NULL'));
+
+  const keepLit = sqlGuard.validateAndNormalizeSql("SELECT id FROM transaction WHERE memo = 'NOW() IFNULL(a,0) ILIKE = NULL'");
+  assert.equal(keepLit.ok, true);
+  assert.ok(keepLit.sql.includes("'NOW() IFNULL(a,0) ILIKE = NULL'"));
+});
+
+test('runSuiteQl returns targeted remediation hint for inventorybalance status error', () => {
+  const { env, analytics } = setup();
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/query'].runSuiteQL = () => {
+    const err = new Error("Unknown identifier 'status'");
+    err.name = 'SSS_SEARCH_ERROR_OCCURRED';
+    throw err;
+  };
+  try {
+    const res = analytics.runSuiteQl({ sql: "SELECT * FROM inventorybalance WHERE status = 'LOW'" });
+    assert.equal(res.ok, false);
+    assert.ok(res.hint.includes('get_inventory_exceptions'));
+    assert.ok(res.hint.includes('AggregateItemLocation'));
+  } finally {
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+});
+
+test('getInventoryExceptions handles simulator, real-NetSuite AggregateItemLocation, overview fallback, and N/search fallback', () => {
+  const { env, analytics } = setup();
+  // Simulator path
+  const simRes = analytics.getInventoryExceptions({});
+  assert.equal(simRes.ok, true);
+  assert.equal(simRes.hasExceptions, true);
+  assert.ok(simRes.summary.negativeCount >= 1);
+  assert.ok(simRes.rows.some((r) => r.status === 'NEGATIVE'));
+
+  // Real-NetSuite AggregateItemLocation path
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  const queries = [];
+  env.modules['N/query'].runSuiteQL = ({ query }) => {
+    queries.push(query);
+    if (queries.length === 1) {
+      return { asMappedResults: () => [{ id: 10, itemid: 'SKU-1', itemname: 'Widget A', location: 1, locationname: '上海主仓', quantityonhand: -3, quantityavailable: -3, quantitycommitted: 0, reorderpoint: 10 }] };
+    }
+    return { asMappedResults: () => [] };
+  };
+  try {
+    const realRes = analytics.getInventoryExceptions({});
+    assert.equal(realRes.ok, true);
+    assert.ok(queries[0].includes('AggregateItemLocation'));
+    assert.equal(realRes.rows[0].status, 'NEGATIVE');
+    assert.equal(realRes.summary.negativeCount, 1);
+
+    // Overview fallback when exception query returns 0 rows
+    let callIdx = 0;
+    env.modules['N/query'].runSuiteQL = () => {
+      callIdx++;
+      if (callIdx === 1) return { asMappedResults: () => [] };
+      return { asMappedResults: () => [{ id: 11, itemid: 'SKU-2', itemname: 'Widget B', location: 1, locationname: '上海主仓', quantityonhand: 50, quantityavailable: 40, quantitycommitted: 10, reorderpoint: 10 }] };
+    };
+    const overview = analytics.getInventoryExceptions({});
+    assert.equal(overview.ok, true);
+    assert.equal(overview.hasExceptions, false);
+    assert.equal(overview.rowCount, 1);
+    assert.equal(overview.rows[0].status, 'NORMAL');
+
+    // N/search fallback when both AggregateItemLocation and inventorybalance fail
+    env.modules['N/query'].runSuiteQL = () => { throw new Error('Table unavailable'); };
+    const srFallback = analytics.getInventoryExceptions({});
+    assert.equal(srFallback.ok, true);
+    assert.equal(srFallback.sql, 'N/search(item)');
+    assert.ok(srFallback.rowCount >= 1);
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+});
+
+test('getArAging, getApAging, getPeriodCloseStatus, getPendingOrders, and listSavedSearches work reliably', () => {
+  const { env, analytics } = setup();
+  const ar = analytics.getArAging({ minDaysOverdue: 30 });
+  assert.equal(ar.ok, true);
+  assert.equal(ar.rowCount, 7);
+  assert.ok(ar.summary.maxDaysOverdue >= 90);
+  assert.ok(ar.summary.topCustomers.length >= 1);
+
+  // Real-NetSuite AR aging computes days_overdue from duedate
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  const oldDue = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
+  env.modules['N/query'].runSuiteQL = () => ({
+    asMappedResults: () => [{ id: 1, tranid: 'INV-900', customer: 'Test Cust', trandate: oldDue, duedate: oldDue, total: 1000, amount_unpaid: 1000, status: 'Open' }]
+  });
+  try {
+    const arReal = analytics.getArAging({});
+    assert.equal(arReal.ok, true);
+    assert.ok(arReal.rows[0].days_overdue >= 44 && arReal.rows[0].days_overdue <= 46);
+    assert.equal(arReal.rows[0].aging_bucket, '31-60天');
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+
+  const ap = analytics.getApAging({});
+  assert.equal(ap.ok, true);
+  assert.ok(ap.rowCount >= 2);
+  assert.ok(ap.summary.openBillCount >= 2);
+
+  const pc = analytics.getPeriodCloseStatus({});
+  assert.equal(pc.ok, true);
+  assert.ok(pc.summary.openPeriodCount >= 1);
+  assert.ok(pc.summary.pendingJournalCount >= 1);
+  assert.ok(pc.summary.pendingBillingOrderCount >= 1);
+
+  const po = analytics.getPendingOrders({ orderType: 'salesorder', stage: 'pending_fulfillment' });
+  assert.equal(po.ok, true);
+  assert.ok(po.rowCount >= 1);
+
+  // listSavedSearches works via N/search on real NetSuite
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  try {
+    const searches = analytics.listSavedSearches({});
+    assert.ok(Array.isArray(searches) && searches.length >= 1);
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+  }
+});
+

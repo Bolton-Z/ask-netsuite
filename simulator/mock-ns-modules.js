@@ -347,6 +347,7 @@ function createMockNsEnv(options = {}) {
 
   function getStore(recType) {
     const key = getTableForRecordType(recType);
+    if (key === 'savedsearch') return state.savedSearches;
     if (state.tables[key]) return state.tables[key];
     if (!state.customRecords[key]) state.customRecords[key] = [];
     return state.customRecords[key];
@@ -387,12 +388,14 @@ function createMockNsEnv(options = {}) {
           const optsSource = scoped.length > 0 ? scoped : active;
           return {
             id: 'location',
+            label: 'Location',
             isMandatory: rec.type === 'salesorder',
             getSelectOptions: () => [{ value: '', text: '' }, ...optsSource.map((l) => ({ value: String(l.id), text: l.name }))]
           };
         }
         return {
           id: fieldId,
+          label: fieldId,
           isMandatory: false,
           getSelectOptions: () => []
         };
@@ -837,7 +840,8 @@ function createMockNsEnv(options = {}) {
       LOCATION: 'location',
       SUBSIDIARY: 'subsidiary',
       DEPARTMENT: 'department',
-      CLASSIFICATION: 'classification'
+      CLASSIFICATION: 'classification',
+      SAVED_SEARCH: 'savedsearch'
     },
     createColumn: (o) => (typeof o === 'string' ? { name: o } : { ...o }),
     create: (opts) => makeSearchObject(opts),

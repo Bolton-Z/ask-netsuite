@@ -73,7 +73,14 @@ define([], () => {
       .replace(/\bIS\s+FALSE\b/gi, "= 'F'")
       .replace(/\bIS\s+TRUE\b/gi, "= 'T'")
       .replace(/(=|!=|<>)\s*FALSE\b/gi, "$1 'F'")
-      .replace(/(=|!=|<>)\s*TRUE\b/gi, "$1 'T'"));
+      .replace(/(=|!=|<>)\s*TRUE\b/gi, "$1 'T'")
+      .replace(/\bNOW\s*\(\s*\)/gi, 'SYSDATE')
+      .replace(/\bCURRENT_DATE\b/gi, 'SYSDATE')
+      .replace(/\bGETDATE\s*\(\s*\)/gi, 'SYSDATE')
+      .replace(/\b(?:IFNULL|ISNULL)\s*\(/gi, 'NVL(')
+      .replace(/\bILIKE\b/gi, 'LIKE')
+      .replace(/(!=|<>)\s*NULL\b/gi, 'IS NOT NULL')
+      .replace(/(?<![!<>])=\s*NULL\b/gi, 'IS NULL'));
 
     const trailingScan = stripCommentsAndStrings(rewritten);
     const limitMatch = trailingScan.match(/\s+LIMIT\s+(\d+)(?:\s+OFFSET\s+\d+)?\s*$/i);

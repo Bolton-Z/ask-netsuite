@@ -754,7 +754,13 @@
       { icon: ICONS.trend, label: t('查看业务绩效', 'Review business performance'), prompt: t('请分析当前未结应收账款与客户余额排行，并生成 AI Canvas 图表', 'Analyze overdue AR and top customer balances in an AI Canvas') },
       { icon: ICONS.help, label: t('获取 NetSuite 帮助', 'Get NetSuite help'), prompt: t('请介绍一下 Ask NetSuite 支持哪些功能，并检索企业知识库中的 SOP 规范', 'Summarize Ask NetSuite capabilities and search internal SOPs in the knowledge base') }
     ];
-    const discoverPrompt = t('查询当前客户的应收余额与发票排行并生成 AI Canvas', 'Create a canvas tracking customer balances and open invoices');
+    const isCustCtx = ctx.recordType === 'customer';
+    const discoverPrompt = isCustCtx
+      ? t('查询当前客户的 360 信息与未结发票排行并生成 AI Canvas', 'Create a canvas tracking this customer 360 profile and open invoices')
+      : t('分析当前未结应收账款账龄与客户余额排行，并生成 AI Canvas 图表', 'Analyze overdue AR aging and top customer balances in an AI Canvas');
+    const discoverEx = isCustCtx
+      ? t('试着问：“查询当前客户的 360 信息与未结发票排行并生成 AI Canvas”', 'Try “Create a canvas tracking this customer 360 profile and open invoices” to get started.')
+      : t('试着问：“分析当前未结应收账款账龄与客户余额排行，并生成 AI Canvas 图表”', 'Try “Analyze overdue AR aging and top customer balances in an AI Canvas” to get started.');
 
     return `<div class="ns-oracle-welcome">
       <h1 class="ns-oracle-hello">${isZh() ? `${esc(firstName)} 您好！` : `Hello, ${esc(firstName)}!`}</h1>
@@ -773,7 +779,7 @@
           <div class="ns-discover-copy">
             <div class="ns-discover-title">${t('用 AI Canvas 构建深度分析', 'Build richer analyses with canvases')}</div>
             <div class="ns-discover-desc">${t('将图表、KPI 指标与可导出明细表汇聚在同一画布中。', 'Bring together charts, KPIs, and visual insights in a canvas.')}</div>
-            <div class="ns-discover-ex">${t('试着问：“查询当前客户的应收余额与发票排行并生成 AI Canvas”', 'Try “Create a canvas tracking customer balances and open invoices” to get started.')}</div>
+            <div class="ns-discover-ex">${discoverEx}</div>
           </div>
         </button>
       </div>
