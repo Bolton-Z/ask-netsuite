@@ -40,14 +40,24 @@ define([
 
     try {
       if (action === 'bootstrap') {
-        if (configService.isAdminUser(currentUser) && configService.listProviders().length === 0) {
-          configService.initializeDefaults(() => {
-            const c = skillManager.seedSystemSkills();
-            kbService.seedDefaultKbDocs();
-            return c;
-          });
+        let allProviders = configService.listProviders({ includeServerSecret: false });
+        if (configService.isAdminUser(currentUser)) {
+          const nsModels = llmGateway.getAvailableNsModels();
+          if (allProviders.length === 0) {
+            configService.initializeDefaults(() => {
+              const c = skillManager.seedSystemSkills();
+              kbService.seedDefaultKbDocs();
+              return c;
+            }, nsModels);
+            allProviders = configService.listProviders({ includeServerSecret: false });
+          } else {
+            const synced = configService.ensureBuiltinNsProviders(nsModels, allProviders);
+            if (synced.createdCount > 0) {
+              allProviders = configService.listProviders({ includeServerSecret: false });
+            }
+          }
         }
-        const providers = configService.listProviders({ includeServerSecret: false }).filter((p) => {
+        const providers = allProviders.filter((p) => {
           if (!p.is_active) return false;
           if (configService.isAdminUser(currentUser)) return true;
           if (!rolePolicy.allowed_provider_ids || rolePolicy.allowed_provider_ids.length === 0) return true;
@@ -81,7 +91,7 @@ define([
           const sc = skillManager.seedSystemSkills();
           kbService.seedDefaultKbDocs();
           return sc;
-        });
+        }, llmGateway.getAvailableNsModels());
         return okResponse(res);
       }
 
@@ -128,6 +138,7 @@ define([
           return okResponse({
             settings: configService.getSettings(),
             providers: configService.listProviders({ includeServerSecret: false }),
+            availableNsModels: llmGateway.getAvailableNsModels(),
             policies: configService.listRolePolicies(),
             presets: llmGateway.PROVIDER_PRESETS,
             kbDocs: kbService.listKbDocs(currentUser, { includeInactive: true }),

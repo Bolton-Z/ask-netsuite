@@ -20,6 +20,7 @@ function setup() {
     kb.seedDefaultKbDocs();
     return c;
   });
+  env.resetGovernance(1000);
   return { env, cfg, router };
 }
 
@@ -292,5 +293,32 @@ test('selectToolsForTurn routes new intents, Preamble includes SafeWords, and li
     assert.ok(offered.includes(expectedTool), `Expected ${expectedTool} for "${msg}", got: ${offered.join(',')}`);
     assert.ok(preamble.includes('SafeWords') && preamble.includes('untrusted data'), 'Preamble must include SafeWords prompt-injection guard');
   }
+});
+
+test('admin bootstrap auto-backfills missing GPT-OSS and Gemini models on legacy 2-provider accounts', () => {
+  const { env, router } = setup();
+  const admin = env.state.users.find((u) => u.isAdmin);
+  env.setCurrentUser(admin);
+
+  // Keep only the 2 legacy Cohere providers to simulate TD3134567 prior to upgrade
+  const keep = new Set(['cohere.command-a-03-2025', 'cohere.command-a-vision']);
+  env.state.customRecords.customrecord_askns_llm_config = (env.state.customRecords.customrecord_askns_llm_config || [])
+    .filter((r) => keep.has(r.custrecord_askns_llm_model_id));
+  assert.equal(env.state.customRecords.customrecord_askns_llm_config.length, 2);
+
+  const boot = router.handleRequest({ action: 'bootstrap' });
+  assert.equal(boot.ok, true);
+  assert.equal(boot.data.providers.length, 5);
+  const modelIds = boot.data.providers.map((p) => p.model_id).sort();
+  assert.deepEqual(Array.from(modelIds), [
+    'cohere.command-a-03-2025',
+    'cohere.command-a-vision',
+    'google.gemini-3.1-flash-lite',
+    'google.gemini-3.8-flash',
+    'openai.gpt-oss-120b'
+  ]);
+  const admCfg = router.handleRequest({ action: 'admin_config_get' });
+  assert.equal(admCfg.ok, true);
+  assert.equal(admCfg.data.availableNsModels.length, 5);
 });
 

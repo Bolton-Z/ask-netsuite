@@ -156,3 +156,15 @@ test('CSS and JS implement draggable splitter, Ask Oracle side-by-side drawer sp
   assert.ok(resIdx > 0 && diffIdx > 0 && resIdx < diffIdx, 'renderPendingAction must render resultHtml above diffHtml');
   assert.ok(paBody.includes("pa.action_type === 'CREATE_SAVED_SEARCH'"), 'renderPendingAction must tailor retry prompt for Saved Search failures');
 });
+
+test('askns-app.js displays distinct short labels for N/llm models, preserves RAG flag, and persists selection', () => {
+  const fs = require('node:fs');
+  const appJs = fs.readFileSync(path.join(webDir, 'askns-app.js'), 'utf8');
+  assert.ok(appJs.includes('function getProviderShortLabel('), 'askns-app.js must define getProviderShortLabel');
+  assert.equal(appJs.includes("p.provider_type === 'NS_LLM' ? 'N/llm' : p.name"), false, 'Drawer dropdown must not collapse all NS_LLM providers to N/llm');
+  assert.ok(appJs.includes('getProviderShortLabel(p)'), 'Drawer dropdown must use getProviderShortLabel(p)');
+  assert.ok(appJs.includes('getProviderShortLabel(activeProv)'), 'Sidebar footer chip must use getProviderShortLabel(activeProv)');
+  assert.ok(appJs.includes('askns_selected_provider_id'), 'Selected provider must persist in localStorage');
+  assert.ok(appJs.includes('id="ep-rag"'), 'Provider editor must include RAG checkbox to avoid wiping supports_rag');
+  assert.ok(appJs.includes("'Reasoning'"), 'Admin provider table should show Reasoning capability for GPT-OSS');
+});

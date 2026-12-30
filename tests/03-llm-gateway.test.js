@@ -159,3 +159,120 @@ test('testConnection verifies provider connectivity', () => {
   assert.equal(res.ok, true);
   assert.equal(res.model, 'qwen-plus');
 });
+
+test('getAvailableNsModels discovers all 5 models without *_LATEST duplicates, handles partial and future enums', () => {
+  const { gw } = setup();
+  const all = gw.getAvailableNsModels();
+  assert.equal(all.length, 5);
+  assert.deepEqual(Array.from(all.map((m) => m.model_id)), [
+    'cohere.command-a-03-2025',
+    'openai.gpt-oss-120b',
+    'google.gemini-3.8-flash',
+    'google.gemini-3.1-flash-lite',
+    'cohere.command-a-vision'
+  ]);
+
+  // Future model added to llm.ModelFamily
+  const envFuture = createMockNsEnv();
+  envFuture.modules['N/llm'].ModelFamily.META_LLAMA_4 = 'meta.llama-4-maverick';
+  envFuture.modules['N/llm'].ModelFamily.META_LLAMA_4_LATEST = 'meta.llama-4-maverick';
+  const loaderFuture = createAmdLoader({ baseDir, mocks: envFuture.modules });
+  const gwFuture = loaderFuture.load('core/llm_gateway');
+  const futureList = gwFuture.getAvailableNsModels();
+  assert.equal(futureList.length, 6);
+  assert.ok(futureList.some((m) => m.model_id === 'meta.llama-4-maverick' && m.supports_tools === true));
+  assert.equal(gwFuture.resolveNsModelFamily('meta.llama-4-maverick'), 'meta.llama-4-maverick');
+
+  // Partial enum on an older NetSuite account
+  const envOld = createMockNsEnv();
+  envOld.modules['N/llm'].ModelFamily = {
+    COHERE_COMMAND: 'cohere.command-a-03-2025',
+    COHERE_COMMAND_LATEST: 'cohere.command-a-03-2025',
+    COHERE_COMMAND_VISION: 'cohere.command-a-vision'
+  };
+  const loaderOld = createAmdLoader({ baseDir, mocks: envOld.modules });
+  const gwOld = loaderOld.load('core/llm_gateway');
+  const oldList = gwOld.getAvailableNsModels();
+  assert.deepEqual(Array.from(oldList.map((m) => m.model_id)), ['cohere.command-a-03-2025', 'cohere.command-a-vision']);
+});
+
+test('GPT-OSS passes reasoningEffort, strips documents, clamps maxTokens, and uses LOW effort in testConnection', () => {
+  const { env, cfg, gw } = setup();
+  const gptProv = cfg.listProviders().find((p) => p.model_id === 'openai.gpt-oss-120b');
+  assert.ok(gptProv);
+  let captured = null;
+  env.setLlmHandler((opts) => {
+    captured = opts;
+    return { text: 'OK', model: opts.modelFamily, citations: [], toolCalls: [] };
+  });
+
+  gw.generate({
+    providerId: gptProv.id,
+    prompt: 'Complex analysis',
+    effort: 'HIGH',
+    maxTokens: 20000,
+    temperature: 1.5,
+    documents: [{ id: 'd1', data: 'should strip' }],
+    tools: [{ name: 'run_suiteql', description: 'sql', parameters: [] }]
+  });
+  assert.equal(captured.modelFamily, 'openai.gpt-oss-120b');
+  assert.equal(captured.modelParameters.reasoningEffort, 'HIGH');
+  assert.equal(captured.modelParameters.maxTokens, 16000);
+  assert.equal(captured.modelParameters.temperature, 1.5);
+  assert.equal(captured.documents, undefined);
+
+  const testRes = gw.testConnection(gptProv);
+  assert.equal(testRes.ok, true);
+  assert.equal(captured.modelParameters.reasoningEffort, 'LOW');
+  assert.equal(captured.modelParameters.maxTokens, 64);
+});
+
+test('Gemini Flash and Flash Lite omit reasoningEffort and documents and clamp maxTokens to 4000', () => {
+  const { env, cfg, gw } = setup();
+  let captured = null;
+  env.setLlmHandler((opts) => {
+    captured = opts;
+    return { text: 'gemini ok', model: opts.modelFamily, citations: [], toolCalls: [] };
+  });
+  for (const modelId of ['google.gemini-3.8-flash', 'google.gemini-3.1-flash-lite']) {
+    const prov = cfg.listProviders().find((p) => p.model_id === modelId);
+    assert.ok(prov);
+    const res = gw.generate({
+      providerId: prov.id,
+      prompt: 'Quick query',
+      effort: 'HIGH',
+      maxTokens: 9000,
+      documents: [{ id: 'd1', data: 'strip me' }]
+    });
+    assert.equal(res.text, 'gemini ok');
+    assert.equal(captured.modelFamily, modelId);
+    assert.equal(captured.modelParameters.reasoningEffort, undefined);
+    assert.equal(captured.modelParameters.maxTokens, 4000);
+    assert.equal(captured.documents, undefined);
+  }
+});
+
+test('direct COHERE_COMMAND_VISION runs single-step image call and strips tools', () => {
+  const { env, cfg, gw } = setup();
+  const visProv = cfg.listProviders().find((p) => p.model_id === 'cohere.command-a-vision');
+  assert.ok(visProv);
+  let calls = 0;
+  let captured = null;
+  env.setLlmHandler((opts) => {
+    calls++;
+    captured = opts;
+    return { text: '识图完成', model: opts.modelFamily, citations: [], toolCalls: [] };
+  });
+  const fakeImg = env.modules['N/file'].create({ name: 'inv.png', fileType: 'PNGIMAGE', contents: 'imgbytes' });
+  const res = gw.generate({
+    providerId: visProv.id,
+    prompt: '识别单据',
+    imageFile: fakeImg,
+    tools: [{ name: 'run_suiteql', description: 'sql', parameters: [] }]
+  });
+  assert.equal(calls, 1, 'Selecting Vision directly must not trigger two-step duplicate Vision call');
+  assert.equal(res.text, '识图完成');
+  assert.equal(res.visionNote, null);
+  assert.equal(captured.modelFamily, 'cohere.command-a-vision');
+  assert.equal(captured.tools, undefined);
+});

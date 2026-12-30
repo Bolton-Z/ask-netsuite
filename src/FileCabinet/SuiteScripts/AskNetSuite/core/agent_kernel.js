@@ -275,8 +275,11 @@ define([
 
     const skill = payload.skillCode ? skillManager.getSkillByCode(payload.skillCode) : null;
     const kbDocs = kbService.retrieveRelevantDocs(`${userText} ${skill ? skill.name : ''}`, currentUser, { maxDocs: 3 });
+    const provider = llmGateway.resolveProvider(payload.providerId);
     const allAllowedTools = toolRegistry.getToolsForPolicy(rolePolicy);
-    let tools = selectToolsForTurn(allAllowedTools, userText, skill, context || session.context);
+    let tools = provider.supports_tools === false
+      ? []
+      : selectToolsForTurn(allAllowedTools, userText, skill, context || session.context);
     const chatHistory = sessionStore.getRecentHistory(session.id, currentUser, { maxTurns: 10, maxChars: 5000 }).slice(0, -1);
 
     const preamble = buildPreamble({
@@ -290,11 +293,13 @@ define([
       userText,
       usingTools: tools.length > 0
     });
-    const provider = llmGateway.resolveProvider(payload.providerId);
     const maxRounds = provider.provider_type === 'NS_LLM'
       ? Math.min(4, Math.max(settings.max_tool_rounds || 4, 4))
       : Math.min(5, Math.max(settings.max_tool_rounds || 3, 5));
     const govFloor = settings.gov_floor || 200;
+    const turnMaxTokens = /gpt-oss/i.test(provider.model_id || '')
+      ? Math.max(Number(provider.max_tokens || 4000), 3200)
+      : 1800;
 
     const toolTrace = [];
     const llmFallbackErrors = [];
@@ -327,7 +332,7 @@ define([
       effort: payload.effort || userPref.default_effort || 'AUTO',
       imageFile: att.imageFile,
       imageData: att.imageData,
-      maxTokens: 1800
+      maxTokens: turnMaxTokens
     };
 
     if (runtime.getCurrentScript().getRemainingUsage() < 100 && provider.provider_type === 'NS_LLM') {
@@ -469,7 +474,7 @@ define([
           tools,
           toolResults,
           effort: payload.effort || userPref.default_effort || 'AUTO',
-          maxTokens: 1800
+          maxTokens: turnMaxTokens
         });
         if (followUp.fallbackNeeded) {
           llmFallbackErrors.push({ stage: `round${round + 1}_followup`, code: followUp.errorCode || 'TOOL_ERROR', message: followUp.error || '' });

@@ -677,8 +677,18 @@ function createMockNsEnv(options = {}) {
       if (opts.image && model !== N_llm.ModelFamily.COHERE_COMMAND_VISION) {
         throw makeNsError('MODEL_1_DOES_NOT_ACCEPT_IMAGE', `Model ${model} does not accept image`);
       }
-      if (opts.image && (opts.tools?.length || opts.toolResults?.length)) {
+      if ((opts.image || model === N_llm.ModelFamily.COHERE_COMMAND_VISION) && (opts.tools?.length || opts.toolResults?.length)) {
         throw makeNsError('COHERE_VISION_DOES_NOT_SUPPORT_TOOLING', 'Vision model does not support tooling');
+      }
+      if (opts.modelParameters?.reasoningEffort && model !== N_llm.ModelFamily.GPT_OSS) {
+        throw makeNsError('REASONING_EFFORT_PARAMETER_NOT_AVAILABLE', `Model ${model} does not support reasoningEffort`);
+      }
+      if (opts.modelParameters?.maxTokens !== undefined) {
+        const mt = Number(opts.modelParameters.maxTokens);
+        const isVisionOrCohere = model === N_llm.ModelFamily.COHERE_COMMAND || model === N_llm.ModelFamily.COHERE_COMMAND_VISION;
+        if (mt < 1 || (isVisionOrCohere && mt > 4000) || (model === N_llm.ModelFamily.GPT_OSS && mt > 16000)) {
+          throw makeNsError('INVALID_MAX_TOKENS_VALUE', `Invalid maxTokens ${mt} for model ${model}`);
+        }
       }
       activeGenerateCalls++;
       try {

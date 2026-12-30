@@ -478,42 +478,115 @@ define(['N/record', 'N/search', 'N/runtime', 'N/cache', 'N/log'], (record, searc
     return getUserPref(userId, roleId);
   }
 
-  function initializeDefaults(seedSkillsFn) {
+  const NS_LLM_DEFAULT_MODELS = [
+    {
+      name: 'NetSuite 原生 N/llm (Cohere Command A)',
+      provider_type: 'NS_LLM',
+      base_url: '',
+      model_id: 'cohere.command-a-03-2025',
+      vision_model_id: 'cohere.command-a-vision',
+      temperature: 0.2,
+      max_tokens: 2000,
+      supports_tools: true,
+      supports_vision: false,
+      supports_json_schema: true,
+      supports_rag: true,
+      is_active: true,
+      notes: '默认 OCI 托管模型（支持 RAG 引用、JSON Schema 与 Tool Calling，256K 上下文 / 4K 输出）'
+    },
+    {
+      name: 'NetSuite 原生 N/llm (OpenAI GPT-OSS 120B)',
+      provider_type: 'NS_LLM',
+      base_url: '',
+      model_id: 'openai.gpt-oss-120b',
+      vision_model_id: 'cohere.command-a-vision',
+      temperature: 0.2,
+      max_tokens: 4000,
+      supports_tools: true,
+      supports_vision: false,
+      supports_json_schema: true,
+      supports_rag: false,
+      is_active: true,
+      notes: 'OpenAI Apache 2.0 开源权重推理模型（OCI 托管，128K 上下文 / 16K 输出，支持 LOW/MEDIUM/HIGH 推理强度）'
+    },
+    {
+      name: 'NetSuite 原生 N/llm (Google Gemini 3.8 Flash)',
+      provider_type: 'NS_LLM',
+      base_url: '',
+      model_id: 'google.gemini-3.8-flash',
+      vision_model_id: 'cohere.command-a-vision',
+      temperature: 0.2,
+      max_tokens: 2000,
+      supports_tools: true,
+      supports_vision: false,
+      supports_json_schema: true,
+      supports_rag: false,
+      is_active: true,
+      notes: 'Google Gemini 3.8 Flash（OCI 托管，响应快，适合日常对话与业务查询）'
+    },
+    {
+      name: 'NetSuite 原生 N/llm (Google Gemini 3.1 Flash Lite)',
+      provider_type: 'NS_LLM',
+      base_url: '',
+      model_id: 'google.gemini-3.1-flash-lite',
+      vision_model_id: 'cohere.command-a-vision',
+      temperature: 0.2,
+      max_tokens: 2000,
+      supports_tools: true,
+      supports_vision: false,
+      supports_json_schema: true,
+      supports_rag: false,
+      is_active: true,
+      notes: 'Google Gemini 3.1 Flash Lite（OCI 托管，轻量高速、适合简单问答与摘要）'
+    },
+    {
+      name: 'NetSuite 原生 Vision (Cohere Command A Vision)',
+      provider_type: 'NS_LLM',
+      base_url: '',
+      model_id: 'cohere.command-a-vision',
+      vision_model_id: 'cohere.command-a-vision',
+      temperature: 0.2,
+      max_tokens: 2000,
+      supports_tools: false,
+      supports_vision: true,
+      supports_json_schema: false,
+      supports_rag: false,
+      is_active: true,
+      notes: '专用于图片/单据截图解析（不支持工具调用；使用其他主模型上传图片时也会自动通过它做两步识图）'
+    }
+  ];
+
+  function ensureBuiltinNsProviders(availableModels, existingProviders) {
     const adminUser = { isAdmin: true, role: 3 };
-    let providers = listProviders();
-    if (!providers.some((p) => p.provider_type === 'NS_LLM' && p.model_id === 'cohere.command-a-03-2025')) {
-      saveProvider({
-        name: 'NetSuite 原生 N/llm (Cohere Command A)',
-        provider_type: 'NS_LLM',
-        base_url: '',
-        model_id: 'cohere.command-a-03-2025',
-        vision_model_id: 'cohere.command-a-vision',
-        supports_tools: true,
-        supports_vision: false,
-        supports_json_schema: true,
-        supports_rag: true,
-        is_active: true,
-        notes: '默认 OCI 托管模型（支持 RAG 引用与 Tool Calling，中国区合规风险最低）'
-      }, adminUser);
+    const catalog = Array.isArray(availableModels) && availableModels.length ? availableModels : NS_LLM_DEFAULT_MODELS;
+    const current = Array.isArray(existingProviders) ? existingProviders : listProviders();
+    let createdCount = 0;
+
+    for (const spec of catalog) {
+      const targetModelId = String(spec.model_id || '').toLowerCase();
+      if (!targetModelId) continue;
+      const exists = current.some(
+        (p) => p.provider_type === 'NS_LLM' && String(p.model_id || '').toLowerCase() === targetModelId
+      );
+      if (!exists) {
+        saveProvider(spec, adminUser);
+        createdCount++;
+      }
     }
-    if (!providers.some((p) => p.provider_type === 'NS_LLM' && p.model_id === 'cohere.command-a-vision')) {
-      saveProvider({
-        name: 'NetSuite 原生 Vision (Cohere Command A Vision)',
-        provider_type: 'NS_LLM',
-        base_url: '',
-        model_id: 'cohere.command-a-vision',
-        vision_model_id: 'cohere.command-a-vision',
-        supports_tools: false,
-        supports_vision: true,
-        supports_json_schema: false,
-        supports_rag: false,
-        is_active: true,
-        notes: '专用于图片/单据截图解析（两步管线）'
-      }, adminUser);
-    }
-    providers = listProviders();
-    const defaultProv = providers.find((p) => p.model_id === 'cohere.command-a-03-2025');
-    const visionProv = providers.find((p) => p.model_id === 'cohere.command-a-vision');
+
+    return {
+      createdCount,
+      providers: createdCount > 0 ? listProviders() : current
+    };
+  }
+
+  function initializeDefaults(seedSkillsFn, availableNsModels) {
+    const adminUser = { isAdmin: true, role: 3 };
+    const synced = ensureBuiltinNsProviders(availableNsModels);
+    const providers = synced.providers;
+    const defaultProv = providers.find((p) => p.provider_type === 'NS_LLM' && p.model_id === 'cohere.command-a-03-2025')
+      || providers.find((p) => p.provider_type === 'NS_LLM' && !p.supports_vision);
+    const visionProv = providers.find((p) => p.provider_type === 'NS_LLM' && p.model_id === 'cohere.command-a-vision');
 
     const settings = getSettings();
     if (!settings.id) {
@@ -548,6 +621,7 @@ define(['N/record', 'N/search', 'N/runtime', 'N/cache', 'N/log'], (record, searc
 
   return {
     REC,
+    NS_LLM_DEFAULT_MODELS,
     isLocalSimulator,
     isAdminUser,
     maskSecret,
@@ -564,6 +638,7 @@ define(['N/record', 'N/search', 'N/runtime', 'N/cache', 'N/log'], (record, searc
     checkRateLimit,
     getUserPref,
     saveUserPref,
+    ensureBuiltinNsProviders,
     initializeDefaults
   };
 });

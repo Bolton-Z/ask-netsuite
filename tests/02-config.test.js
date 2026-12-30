@@ -15,15 +15,56 @@ function makeCfg(accountId = 'TSTDRV_LOCAL_SIM') {
   return { env, cfg: loader.load('core/config_service'), i18n: loader.load('core/i18n') };
 }
 
-test('initializeDefaults is idempotent and seeds N/llm Cohere profiles', () => {
+test('initializeDefaults is idempotent and seeds all 5 official N/llm models', () => {
   const { cfg } = makeCfg();
   cfg.initializeDefaults();
-  const count1 = cfg.listProviders().length;
+  const list1 = cfg.listProviders();
   cfg.initializeDefaults();
-  const count2 = cfg.listProviders().length;
-  assert.equal(count1, 2);
-  assert.equal(count2, 2);
+  const list2 = cfg.listProviders();
+  assert.equal(list1.length, 5);
+  assert.equal(list2.length, 5);
+  const modelIds = list1.map((p) => p.model_id).sort();
+  assert.deepEqual(Array.from(modelIds), [
+    'cohere.command-a-03-2025',
+    'cohere.command-a-vision',
+    'google.gemini-3.1-flash-lite',
+    'google.gemini-3.8-flash',
+    'openai.gpt-oss-120b'
+  ]);
+  const vision = list1.find((p) => p.model_id === 'cohere.command-a-vision');
+  assert.equal(vision.supports_tools, false);
+  assert.equal(vision.supports_vision, true);
   assert.equal(cfg.getSettings().gov_floor, 200);
+});
+
+test('ensureBuiltinNsProviders backfills missing models without recreating disabled ones', () => {
+  const { cfg } = makeCfg();
+  const admin = { isAdmin: true, role: 3 };
+  cfg.saveProvider({
+    name: 'Legacy Cohere',
+    provider_type: 'NS_LLM',
+    model_id: 'cohere.command-a-03-2025',
+    supports_tools: true,
+    supports_rag: true,
+    is_active: true
+  }, admin);
+  const disabledGpt = cfg.saveProvider({
+    name: 'Disabled GPT-OSS',
+    provider_type: 'NS_LLM',
+    model_id: 'openai.gpt-oss-120b',
+    supports_tools: true,
+    is_active: false
+  }, admin);
+
+  const synced1 = cfg.ensureBuiltinNsProviders();
+  assert.equal(synced1.createdCount, 3);
+  assert.equal(synced1.providers.length, 5);
+  const gptAfter = synced1.providers.find((p) => String(p.id) === String(disabledGpt.id));
+  assert.equal(gptAfter.is_active, false, 'Disabled built-in model must stay disabled');
+
+  const synced2 = cfg.ensureBuiltinNsProviders();
+  assert.equal(synced2.createdCount, 0);
+  assert.equal(synced2.providers.length, 5);
 });
 
 test('SSRF and HTTPS URL validation rejects http:// and private/loopback IPs outside simulator', () => {

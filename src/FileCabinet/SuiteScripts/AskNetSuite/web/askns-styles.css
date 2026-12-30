@@ -1824,7 +1824,7 @@ body.mode-drawer #ns-effort-sel {
   min-width: 0;
 }
 
-body.mode-drawer #ns-provider-sel { max-width: 112px; }
+body.mode-drawer #ns-provider-sel { max-width: 146px; }
 body.mode-drawer #ns-effort-sel { max-width: 72px; }
 body.mode-drawer #ns-provider-sel option,
 body.mode-drawer #ns-effort-sel option { background: #102430; color: #FFFFFF; }

@@ -220,6 +220,20 @@
     return `<div class="ns-md">${out}</div>`;
   }
 
+  function getProviderShortLabel(p) {
+    if (!p) return 'N/llm';
+    if (p.provider_type === 'NS_LLM') {
+      const id = String(p.model_id || '').toLowerCase();
+      if (id.includes('vision')) return 'Command A Vision';
+      if (id.includes('gpt-oss')) return 'GPT-OSS 120B';
+      if (id.includes('gemini') && id.includes('lite')) return 'Gemini 3.1 Lite';
+      if (id.includes('gemini')) return 'Gemini 3.8 Flash';
+      if (id.includes('cohere.command')) return 'Command A';
+      return p.model_id || p.name || 'N/llm';
+    }
+    return p.name || p.model_id || p.provider_type;
+  }
+
   // --- Bootstrap ---
   async function loadBootstrap(preserveSession) {
     try {
@@ -247,6 +261,14 @@
       state.quota = d.quota || {};
       state.accessDenied = !state.rolePolicy.can_access;
       if (!state.selectedProviderId) {
+        let savedProvId = '';
+        try { savedProvId = (window.localStorage && window.localStorage.getItem('askns_selected_provider_id')) || ''; } catch (_) {}
+        if (savedProvId && state.providers.some((p) => String(p.id) === String(savedProvId))) {
+          state.selectedProviderId = savedProvId;
+        } else {
+          state.selectedProviderId = state.settings.default_provider || (state.providers[0] && state.providers[0].id) || '';
+        }
+      } else if (!state.providers.some((p) => String(p.id) === String(state.selectedProviderId))) {
         state.selectedProviderId = state.settings.default_provider || (state.providers[0] && state.providers[0].id) || '';
       }
       if (!preserveSession) {
@@ -590,7 +612,7 @@
           ${state.user.isAdmin ? `<button type="button" class="ns-btn-ghost" data-action="open-admin">🛠 ${t('管理配置', 'Admin')}</button>` : ''}
         </div>
         <div class="ns-status-chip">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span class="ns-dot${state.quota.isLow ? ' warn' : ''}"></span>${esc(activeProv ? (activeProv.provider_type === 'NS_LLM' ? 'N/llm' : activeProv.provider_type) : 'N/llm')}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span class="ns-dot${state.quota.isLow ? ' warn' : ''}"></span>${esc(getProviderShortLabel(activeProv))}</span>
           <span>AI Units: <strong>${esc(aiRem)}</strong></span>
         </div>
       </div>
@@ -1105,7 +1127,7 @@
           <td><strong>${esc(p.name)}</strong>${p.id === s.default_provider ? ' <span class="ns-status-badge ok">默认</span>' : ''}</td>
           <td><code>${esc(p.provider_type)}</code></td>
           <td><code>${esc(p.model_id)}</code></td>
-          <td>${[p.supports_tools ? 'Tools' : '', p.supports_vision ? 'Vision' : '', p.supports_rag ? 'RAG' : ''].filter(Boolean).join(' · ') || '—'}</td>
+          <td>${[p.supports_tools ? 'Tools' : '', p.supports_vision ? 'Vision' : '', p.supports_rag ? 'RAG' : '', (p.provider_type === 'NS_LLM' && /gpt-oss/i.test(p.model_id)) ? 'Reasoning' : ''].filter(Boolean).join(' · ') || '—'}</td>
           <td>${p.is_active ? '✓' : '✕'}</td>
           <td>
             <button type="button" class="ns-icon-btn" data-action="adm-edit-provider" data-id="${esc(p.id)}">${t('编辑', 'Edit')}</button>
@@ -1137,6 +1159,7 @@
         <label><input id="ep-tools" type="checkbox"${ep.supports_tools ? ' checked' : ''} /> Tool Calling</label>
         <label><input id="ep-vision" type="checkbox"${ep.supports_vision ? ' checked' : ''} /> Vision</label>
         <label><input id="ep-json" type="checkbox"${ep.supports_json_schema ? ' checked' : ''} /> JSON Schema</label>
+        <label><input id="ep-rag" type="checkbox"${ep.supports_rag ? ' checked' : ''} /> RAG</label>
         <label><input id="ep-active" type="checkbox"${ep.is_active !== false ? ' checked' : ''} /> ${t('启用', 'Active')}</label>
       </div>
       ${state.providerTestResult ? `<div class="ns-sec-note" style="background:${state.providerTestResult.ok ? 'var(--forest-soft)' : 'var(--danger-soft)'};color:${state.providerTestResult.ok ? 'var(--forest)' : 'var(--danger)'};">${esc(JSON.stringify(state.providerTestResult))}</div>` : ''}
@@ -1225,7 +1248,7 @@
     const s = ad.settings || {};
     return `<div class="ns-card-box">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <div><strong>${t('ACP 默认初始化', 'ACP Default Seed')}</strong><div style="font-size:11.5px;color:var(--muted);">${t('幂等写入 Cohere Command A、12 个预设 Skills、默认角色策略与示例 KB。', 'Idempotently seeds Cohere Command A, 12 skills, policies, and sample KB.')}</div></div>
+        <div><strong>${t('ACP 默认初始化', 'ACP Default Seed')}</strong><div style="font-size:11.5px;color:var(--muted);">${t('幂等写入全部可用 N/llm 原生模型、预设 Skills、默认角色策略与示例 KB。', 'Idempotently seeds all available N/llm native models, preset skills, policies, and sample KB.')}</div></div>
         <button type="button" class="ns-btn-forest" data-action="adm-init-defaults">${t('一键初始化默认配置', 'Initialize Defaults')}</button>
       </div>
     </div>
@@ -1361,7 +1384,7 @@
               </div>
               <div class="ns-composer-right">
                 <select id="ns-provider-sel" class="ns-select-sm" title="${t('切换大模型', 'Switch LLM Provider')}">
-                  ${state.providers.map((p) => `<option value="${esc(p.id)}"${String(state.selectedProviderId) === String(p.id) ? ' selected' : ''}>${esc(p.provider_type === 'NS_LLM' ? 'N/llm' : p.name)}</option>`).join('')}
+                  ${state.providers.map((p) => `<option value="${esc(p.id)}"${String(state.selectedProviderId) === String(p.id) ? ' selected' : ''}>${esc(getProviderShortLabel(p))}</option>`).join('')}
                 </select>
                 <select id="ns-effort-sel" class="ns-select-sm" title="Effort">
                   ${[['AUTO', t('自动', 'Auto')], ['LOW', 'Low'], ['MEDIUM', 'Med'], ['HIGH', 'High']].map(([val, lbl]) => `<option value="${val}"${state.selectedEffort === val ? ' selected' : ''}>${lbl}</option>`).join('')}
@@ -1613,6 +1636,7 @@
         supports_tools: document.getElementById('ep-tools').checked,
         supports_vision: document.getElementById('ep-vision').checked,
         supports_json_schema: document.getElementById('ep-json').checked,
+        supports_rag: Boolean(document.getElementById('ep-rag') && document.getElementById('ep-rag').checked),
         is_active: document.getElementById('ep-active').checked
       };
       const res = await apiCall('admin_provider_save', payload);
@@ -1756,7 +1780,12 @@
   });
 
   root.addEventListener('change', (ev) => {
-    if (ev.target.id === 'ns-provider-sel') { state.selectedProviderId = ev.target.value; render(); return; }
+    if (ev.target.id === 'ns-provider-sel') {
+      state.selectedProviderId = ev.target.value;
+      try { if (window.localStorage) window.localStorage.setItem('askns_selected_provider_id', String(ev.target.value || '')); } catch (_) {}
+      render();
+      return;
+    }
     if (ev.target.id === 'ns-effort-sel') { state.selectedEffort = ev.target.value; return; }
     if (ev.target.id === 'ns-canvas-ver') { state.activeCanvasMsgId = ev.target.value; state.canvasSort = { key: null, dir: 'asc' }; render(); return; }
     if (ev.target.id === 'adm-preset-sel' && ev.target.value) { resetNewProvider(ev.target.value); return; }

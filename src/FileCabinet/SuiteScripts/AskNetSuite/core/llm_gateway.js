@@ -24,13 +24,104 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
     };
   }
 
+  function getAvailableNsModels() {
+    const defaults = Array.isArray(configService.NS_LLM_DEFAULT_MODELS) ? configService.NS_LLM_DEFAULT_MODELS : [];
+    const byModelId = {};
+    for (const spec of defaults) {
+      byModelId[String(spec.model_id || '').toLowerCase()] = spec;
+    }
+    const keyToModelId = {
+      COHERE_COMMAND: 'cohere.command-a-03-2025',
+      GPT_OSS: 'openai.gpt-oss-120b',
+      GEMINI_FLASH: 'google.gemini-3.8-flash',
+      GEMINI_FLASH_LITE: 'google.gemini-3.1-flash-lite',
+      COHERE_COMMAND_VISION: 'cohere.command-a-vision'
+    };
+    const canonicalKeys = ['COHERE_COMMAND', 'GPT_OSS', 'GEMINI_FLASH', 'GEMINI_FLASH_LITE', 'COHERE_COMMAND_VISION'];
+    const mf = (llm && llm.ModelFamily) || {};
+    const discovered = [];
+    const seen = new Set();
+
+    for (const key of canonicalKeys) {
+      const val = mf[key];
+      if (!val || typeof val !== 'string') continue;
+      const lower = val.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      const curated = byModelId[lower] || byModelId[keyToModelId[key]];
+      if (curated) {
+        discovered.push(Object.assign({}, curated, { model_id: String(val) }));
+      }
+    }
+
+    try {
+      for (const key of Object.keys(mf)) {
+        if (/_LATEST$/i.test(key)) continue;
+        const val = mf[key];
+        if (!val || typeof val !== 'string') continue;
+        const lower = val.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        const curated = byModelId[lower];
+        if (curated) {
+          discovered.push(Object.assign({}, curated, { model_id: String(val) }));
+        } else {
+          const isVision = /vision/i.test(val);
+          const isCohereCmd = /cohere\.command/i.test(val) && !isVision;
+          const prettyName = key.replace(/_/g, ' ');
+          discovered.push({
+            name: `NetSuite 原生 N/llm (${prettyName})`,
+            provider_type: 'NS_LLM',
+            base_url: '',
+            model_id: String(val),
+            vision_model_id: 'cohere.command-a-vision',
+            temperature: 0.2,
+            max_tokens: /gpt-oss/i.test(val) ? 4000 : 2000,
+            supports_tools: !isVision,
+            supports_vision: isVision,
+            supports_json_schema: !isVision,
+            supports_rag: isCohereCmd,
+            is_active: true,
+            notes: 'NetSuite N/llm 运行时自动发现模型'
+          });
+        }
+      }
+    } catch (_) {
+      // Ignore if host enum object is not enumerable
+    }
+
+    if (discovered.length === 0) {
+      return defaults.map((d) => Object.assign({}, d));
+    }
+    return discovered;
+  }
+
   function resolveNsModelFamily(modelId) {
-    const id = String(modelId || '').toLowerCase();
-    if (id.includes('vision')) return llm.ModelFamily.COHERE_COMMAND_VISION;
-    if (id.includes('gpt-oss')) return llm.ModelFamily.GPT_OSS;
-    if (id.includes('gemini') && id.includes('lite')) return llm.ModelFamily.GEMINI_FLASH_LITE;
-    if (id.includes('gemini')) return llm.ModelFamily.GEMINI_FLASH;
-    return llm.ModelFamily.COHERE_COMMAND;
+    const raw = String(modelId || '').trim();
+    const id = raw.toLowerCase();
+    const mf = (llm && llm.ModelFamily) || {};
+
+    if (id) {
+      const knownKeys = ['COHERE_COMMAND', 'GPT_OSS', 'GEMINI_FLASH', 'GEMINI_FLASH_LITE', 'COHERE_COMMAND_VISION'];
+      for (const k of knownKeys) {
+        const val = mf[k];
+        if (val && String(val).toLowerCase() === id) return val;
+      }
+      try {
+        for (const k of Object.keys(mf)) {
+          const val = mf[k];
+          if (val && String(val).toLowerCase() === id) return val;
+        }
+      } catch (_) {
+        // Ignore if host enum object is not enumerable
+      }
+    }
+
+    if (id.includes('vision')) return mf.COHERE_COMMAND_VISION || 'cohere.command-a-vision';
+    if (id.includes('gpt-oss')) return mf.GPT_OSS || 'openai.gpt-oss-120b';
+    if (id.includes('gemini') && id.includes('lite')) return mf.GEMINI_FLASH_LITE || 'google.gemini-3.1-flash-lite';
+    if (id.includes('gemini')) return mf.GEMINI_FLASH || 'google.gemini-3.8-flash';
+    return mf.COHERE_COMMAND || 'cohere.command-a-03-2025';
   }
 
   function resolveProvider(preferredId) {
@@ -134,17 +225,31 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
 
   function callNsLlm(provider, options) {
     const modelFamily = resolveNsModelFamily(provider.model_id);
-    const isCohereCmd = modelFamily === llm.ModelFamily.COHERE_COMMAND;
+    const mf = (llm && llm.ModelFamily) || {};
+    const isCohereCmd = modelFamily === (mf.COHERE_COMMAND || 'cohere.command-a-03-2025');
+    const isNsVision = modelFamily === (mf.COHERE_COMMAND_VISION || 'cohere.command-a-vision');
+    const isGptOss = modelFamily === (mf.GPT_OSS || 'openai.gpt-oss-120b');
+
+    const rawTemp = options.temperature !== undefined
+      ? Number(options.temperature)
+      : (provider.temperature !== undefined ? Number(provider.temperature) : 0.2);
+    const maxTemp = (isCohereCmd || isNsVision) ? 1 : 2;
+    const temperature = Number.isFinite(rawTemp) ? Math.min(maxTemp, Math.max(0, rawTemp)) : 0.2;
+
+    const rawMaxTokens = Number(options.maxTokens || provider.max_tokens || 2000);
+    const maxTokenLimit = isGptOss ? 16000 : 4000;
+    const maxTokens = Number.isFinite(rawMaxTokens) ? Math.min(maxTokenLimit, Math.max(1, Math.round(rawMaxTokens))) : 2000;
+
     const req = {
       modelFamily,
       modelParameters: {
-        temperature: options.temperature !== undefined ? options.temperature : (provider.temperature !== undefined ? provider.temperature : 0.2),
-        maxTokens: options.maxTokens || provider.max_tokens || 2000
+        temperature,
+        maxTokens
       },
       timeout: options.timeoutMs || provider.timeout_ms || 30000
     };
-    if (modelFamily === llm.ModelFamily.GPT_OSS && options.effort && options.effort !== 'AUTO') {
-      req.modelParameters.reasoningEffort = llm.ReasoningEffort[options.effort] || llm.ReasoningEffort.MEDIUM;
+    if (isGptOss && options.effort && options.effort !== 'AUTO' && llm.ReasoningEffort && llm.ReasoningEffort[options.effort]) {
+      req.modelParameters.reasoningEffort = llm.ReasoningEffort[options.effort];
     }
     if (options.preamble) req.preamble = String(options.preamble);
     if (Array.isArray(options.chatHistory) && options.chatHistory.length) {
@@ -162,11 +267,13 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
         if (mappedHistory.length) req.chatHistory = mappedHistory;
       }
     }
-    if (options.imageFile && modelFamily === llm.ModelFamily.COHERE_COMMAND_VISION) {
+
+    const allowTools = provider.supports_tools !== false && !isNsVision;
+    if (options.imageFile && isNsVision) {
       req.image = options.imageFile;
       req.prompt = String(options.prompt || '请提取并描述图片中的关键业务信息、数字和表格内容。');
       // Vision cannot take documents or tools
-    } else if (Array.isArray(options.toolResults) && options.toolResults.length) {
+    } else if (allowTools && Array.isArray(options.toolResults) && options.toolResults.length) {
       // Follow-up round: Oracle docs specify prompt is ignored when toolResults is provided; do not send documents
       req.toolResults = options.toolResults.map((tr) => llm.createToolResult({
         call: tr.rawCall || { name: tr.name, parameters: tr.parameters || {} },
@@ -177,7 +284,7 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
       }
     } else {
       req.prompt = String(options.prompt || '');
-      const hasTools = Array.isArray(options.tools) && options.tools.length && modelFamily !== llm.ModelFamily.COHERE_COMMAND_VISION;
+      const hasTools = allowTools && Array.isArray(options.tools) && options.tools.length > 0;
       if (hasTools) {
         req.tools = buildNsTools(options.tools);
       }
@@ -189,7 +296,7 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
 
     // Strict mutual-exclusion guard: NEVER send responseFormat alongside documents, tools, or toolResults
     const hasMutuallyExclusive = Boolean((req.documents && req.documents.length) || (req.tools && req.tools.length) || (req.toolResults && req.toolResults.length));
-    if (options.responseFormat && !hasMutuallyExclusive && modelFamily !== llm.ModelFamily.COHERE_COMMAND_VISION) {
+    if (options.responseFormat && !hasMutuallyExclusive && !isNsVision) {
       req.responseFormat = options.responseFormat;
     }
 
@@ -246,11 +353,13 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
     let visionNote = null;
 
     // Two-step Vision pipeline if image attached and primary cannot handle Vision together with RAG/Tools
+    const mf = (llm && llm.ModelFamily) || {};
+    const isPrimaryNsVision = primary.provider_type === 'NS_LLM'
+      && resolveNsModelFamily(primary.model_id) === (mf.COHERE_COMMAND_VISION || 'cohere.command-a-vision');
     const hasImage = Boolean(options.imageFile || (options.imageData && options.imageData.base64));
-    const needsTwoStepVision = hasImage && (
-      primary.provider_type === 'NS_LLM' ||
-      !primary.supports_vision
-    );
+    const needsTwoStepVision = hasImage
+      && !(isPrimaryNsVision && options.imageFile)
+      && (primary.provider_type === 'NS_LLM' || !primary.supports_vision);
     if (needsTwoStepVision) {
       try {
         const extracted = extractImageContext(options);
@@ -278,7 +387,7 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
       const isUnexpectedToolErr = primary.provider_type === 'NS_LLM'
         && options.tools
         && options.tools.length > 0
-        && (errCode === 'UNEXPECTED_ERROR' || /tool|unexpected/i.test(errCode));
+        && (errCode === 'UNEXPECTED_ERROR' || /tool|unexpected/i.test(errCode) || /does not support tool/i.test(errMsg));
 
       log.error('Primary LLM call failed', { provider: primary.name, errCode, message: errMsg });
 
@@ -298,7 +407,7 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
       }
 
       const fallback = resolveFallbackProvider(primary.id);
-      if (fallback && (isParallelOrQuota || errCode.startsWith('HTTP_') || errCode === 'UNEXPECTED_ERROR')) {
+      if (fallback && (isParallelOrQuota || errCode.startsWith('HTTP_') || errCode === 'UNEXPECTED_ERROR' || errCode === 'INVALID_MODEL_FAMILY_VALUE')) {
         try {
           const fbRes = fallback.provider_type === 'NS_LLM'
             ? callNsLlm(fallback, workingOptions)
@@ -350,7 +459,7 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
         }
       }
       const res = prov.provider_type === 'NS_LLM'
-        ? callNsLlm(prov, { prompt: 'Reply with OK only.', maxTokens: 16, temperature: 0 })
+        ? callNsLlm(prov, { prompt: 'Reply with OK only.', maxTokens: 64, temperature: 0, effort: 'LOW' })
         : extAdapters.callExternalProvider(prov, { prompt: 'Reply with OK only.', maxTokens: 16, temperature: 0 }, { isSimulator: configService.isLocalSimulator() });
       return { ok: true, model: res.model, sample: String(res.text || '').slice(0, 80), latencyMs: Date.now() - start };
     } catch (e) {
@@ -364,6 +473,8 @@ define(['N/llm', 'N/runtime', 'N/log', './config_service', './llm_adapters_ext']
     reRank,
     testConnection,
     getQuotaStatus,
+    getAvailableNsModels,
+    resolveNsModelFamily,
     resolveProvider,
     PROVIDER_PRESETS: extAdapters.PROVIDER_PRESETS
   };
