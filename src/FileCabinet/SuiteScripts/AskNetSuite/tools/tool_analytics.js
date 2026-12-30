@@ -1376,27 +1376,296 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     return `${y}-${m}-${d}`;
   }
 
+  const CREDIT_NORMAL_TYPES = /^(Income|OthIncome|AcctPay|CredCard|OthCurrLiab|LongTermLiab|DeferRevenue|Equity)$/i;
+  const PNL_ACCT_TYPES = ['Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense'];
+  const BS_ACCT_TYPES = ['Bank', 'AcctRec', 'OthCurrAsset', 'FixedAsset', 'OthAsset', 'DeferExpense', 'UnbilledRec', 'AcctPay', 'CredCard', 'OthCurrLiab', 'LongTermLiab', 'DeferRevenue', 'Equity'];
+  const CURRENT_ASSET_TYPES = /^(Bank|AcctRec|OthCurrAsset|DeferExpense|UnbilledRec)$/i;
+  const CURRENT_LIAB_TYPES = /^(AcctPay|CredCard|OthCurrLiab|DeferRevenue)$/i;
+  const PNL_SECTION_ORDER = {
+    '1. 营业收入': 1,
+    '2. 营业成本': 2,
+    '3. 营业费用': 3,
+    '4. 其他收入': 4,
+    '5. 其他费用': 5
+  };
+  const BS_SECTION_ORDER = {
+    '1. 流动资产': 1,
+    '2. 非流动资产': 2,
+    '3. 流动负债': 3,
+    '4. 非流动负债': 4,
+    '5. 所有者权益': 5
+  };
+  const NATIVE_REPORT_URLS = {
+    income_statement: '/app/reporting/reportrunner.nl?cr=-200',
+    comparative_income_statement: '/app/reporting/reportrunner.nl?cr=-200',
+    balance_sheet: '/app/reporting/reportrunner.nl?cr=-202',
+    trial_balance: '/app/reporting/reportrunner.nl?cr=-205'
+  };
+
+  function parseSinglePeriodBound(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    if (isIsoDate(s)) {
+      return { start: s, end: s, isFullYear: false, isSpan: false };
+    }
+    const yMatch = s.match(/^(\d{4})\s*年?$/);
+    if (yMatch) {
+      const y = yMatch[1];
+      return { start: `${y}-01-01`, end: `${y}-12-31`, isFullYear: true, isSpan: true };
+    }
+    const mMatch = s.match(/^(\d{4})-(\d{1,2})$/);
+    if (mMatch) {
+      const y = Number(mMatch[1]);
+      const m = Number(mMatch[2]);
+      if (m >= 1 && m <= 12) {
+        const mm = String(m).padStart(2, '0');
+        const lastDay = formatUtcIsoDate(new Date(Date.UTC(y, m, 0)));
+        return { start: `${y}-${mm}-01`, end: lastDay, isFullYear: false, isSpan: true };
+      }
+    }
+    const qMatch = s.match(/^(\d{4})-?Q([1-4])$/i);
+    if (qMatch) {
+      const y = Number(qMatch[1]);
+      const q = Number(qMatch[2]);
+      const sm = (q - 1) * 3 + 1;
+      const em = q * 3;
+      const lastDay = formatUtcIsoDate(new Date(Date.UTC(y, em, 0)));
+      return {
+        start: `${y}-${String(sm).padStart(2, '0')}-01`,
+        end: lastDay,
+        isFullYear: false,
+        isSpan: true
+      };
+    }
+    return null;
+  }
+
+  function normalizePeriodRange(startIn, endIn) {
+    const pStart = parseSinglePeriodBound(startIn);
+    const pEnd = parseSinglePeriodBound(endIn);
+    let start = '';
+    let end = '';
+    let isFullYear = false;
+    if (pStart && pEnd) {
+      start = pStart.start;
+      end = pEnd.end;
+      const ys = start.match(/^(\d{4})-01-01$/);
+      isFullYear = Boolean(ys && end === `${ys[1]}-12-31`);
+    } else if (pStart) {
+      start = pStart.start;
+      end = pStart.isSpan ? pStart.end : pStart.start;
+      isFullYear = pStart.isFullYear;
+    } else if (pEnd) {
+      start = pEnd.isSpan ? pEnd.start : pEnd.end;
+      end = pEnd.end;
+      isFullYear = pEnd.isFullYear;
+    }
+    return { start, end, isFullYear, matchedStart: Boolean(pStart), matchedEnd: Boolean(pEnd) };
+  }
+
+  function shiftYearRange(startIso, endIso, deltaYears) {
+    const sm = String(startIso || '').match(/^(\d{4})-(\d{2}-\d{2})$/);
+    const em = String(endIso || '').match(/^(\d{4})-(\d{2}-\d{2})$/);
+    if (!sm || !em) return null;
+    const sy = Number(sm[1]) + deltaYears;
+    const ey = Number(em[1]) + deltaYears;
+    let endMd = em[2];
+    if (endMd === '02-29' && !((ey % 4 === 0 && ey % 100 !== 0) || ey % 400 === 0)) {
+      endMd = '02-28';
+    }
+    let startMd = sm[2];
+    if (startMd === '02-29' && !((sy % 4 === 0 && sy % 100 !== 0) || sy % 400 === 0)) {
+      startMd = '02-28';
+    }
+    return { start: `${sy}-${startMd}`, end: `${ey}-${endMd}` };
+  }
+
   function resolveVarianceDates(startDate, endDate, priorStartDate, priorEndDate) {
     const now = new Date();
     const todayIso = formatUtcIsoDate(now);
     const curMonthStart = formatUtcIsoDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
-    const start = isIsoDate(startDate) ? startDate.trim() : curMonthStart;
-    const end = isIsoDate(endDate) ? endDate.trim() : todayIso;
+    const primary = normalizePeriodRange(startDate, endDate);
+    const start = primary.start || curMonthStart;
+    const end = primary.end || todayIso;
 
-    let priorStart = isIsoDate(priorStartDate) ? priorStartDate.trim() : '';
-    let priorEnd = isIsoDate(priorEndDate) ? priorEndDate.trim() : '';
+    const priorNorm = normalizePeriodRange(priorStartDate, priorEndDate);
+    let priorStart = priorNorm.start;
+    let priorEnd = priorNorm.end;
     if (!priorStart || !priorEnd) {
-      const parts = start.split('-').map(Number);
-      const prevStartDt = new Date(Date.UTC(parts[0], parts[1] - 2, 1));
-      const prevEndDt = new Date(Date.UTC(parts[0], parts[1] - 1, 0));
-      priorStart = formatUtcIsoDate(prevStartDt);
-      priorEnd = formatUtcIsoDate(prevEndDt);
+      const fyMatch = start.match(/^(\d{4})-01-01$/);
+      if (fyMatch && end === `${fyMatch[1]}-12-31`) {
+        const py = Number(fyMatch[1]) - 1;
+        priorStart = `${py}-01-01`;
+        priorEnd = `${py}-12-31`;
+      } else {
+        const parts = start.split('-').map(Number);
+        const prevStartDt = new Date(Date.UTC(parts[0], parts[1] - 2, 1));
+        const prevEndDt = new Date(Date.UTC(parts[0], parts[1] - 1, 0));
+        priorStart = formatUtcIsoDate(prevStartDt);
+        priorEnd = formatUtcIsoDate(prevEndDt);
+      }
     }
     return { start, end, priorStart, priorEnd };
   }
 
   function round2(n) {
     return Math.round((Number(n || 0) || 0) * 100) / 100;
+  }
+
+  function pctChange(curr, prev) {
+    const p = Number(prev || 0) || 0;
+    if (p === 0) return null;
+    return Math.round((((Number(curr || 0) || 0) - p) / Math.abs(p)) * 1000) / 10;
+  }
+
+  function computeNormalBalance(acctType, row) {
+    const isCredit = CREDIT_NORMAL_TYPES.test(String(acctType || ''));
+    const hasDebit = row && row.debit_amt !== undefined && row.debit_amt !== null;
+    const hasCredit = row && row.credit_amt !== undefined && row.credit_amt !== null;
+    if (hasDebit || hasCredit) {
+      const dr = Number(row.debit_amt || 0) || 0;
+      const cr = Number(row.credit_amt || 0) || 0;
+      return round2(isCredit ? (cr - dr) : (dr - cr));
+    }
+    const raw = Number((row && row.raw_amount) || 0) || 0;
+    return round2(isCredit ? -raw : raw);
+  }
+
+  function resolveRootSubsidiary(flags, subNum, usedSqls, errors) {
+    if (!flags || !flags.oneWorld || !isNaN(subNum)) return null;
+    const sql = "SELECT id, name, currency, parent, iselimination FROM subsidiary WHERE isinactive = 'F' FETCH FIRST 50 ROWS ONLY";
+    try {
+      if (usedSqls) usedSqls.push(sql);
+      const rows = trySuiteQl(sql);
+      const valid = (rows || []).filter((r) => r && r.id !== undefined && r.id !== null && r.id !== '' && !isNaN(Number(r.id)) && r.account_id === undefined);
+      if (!valid.length) return null;
+      const nonElim = valid.filter((r) => String(r.iselimination || 'F').toUpperCase() !== 'T');
+      const root = nonElim.find((r) => r.parent === null || r.parent === undefined || String(r.parent).trim() === '') || nonElim[0] || null;
+      if (!root) return null;
+      return { id: Number(root.id), name: String(root.name || ''), currency: root.currency };
+    } catch (e) {
+      if (errors) errors.push(`root_subsidiary: ${e.message}`);
+      return null;
+    }
+  }
+
+  function queryGlAccountBalances({
+    startDate,
+    endDate,
+    asOfDate,
+    acctTypes,
+    subsidiaryId,
+    rateColumn = 'averagerate',
+    fetchLimit = 200,
+    flags,
+    rootSub,
+    errors,
+    usedSqls,
+    label = 'gl'
+  }) {
+    const subNum = parseNumericId(subsidiaryId);
+    const typeClause = Array.isArray(acctTypes) && acctTypes.length
+      ? `AND a.accttype IN (${acctTypes.map((t) => `'${String(t).replace(/'/g, '')}'`).join(', ')})`
+      : '';
+    const subFilterPlain = !isNaN(subNum) ? `AND tl.subsidiary = ${subNum}` : '';
+    const periodDateWhere = asOfDate
+      ? `ap.isquarter = 'F' AND ap.isyear = 'F' AND ap.enddate <= TO_DATE('${asOfDate}', 'YYYY-MM-DD')`
+      : `ap.isquarter = 'F' AND ap.isyear = 'F' AND ap.startdate >= TO_DATE('${startDate}', 'YYYY-MM-DD') AND ap.enddate <= TO_DATE('${endDate}', 'YYYY-MM-DD')`;
+    const txnDateWhere = asOfDate
+      ? `t.trandate <= TO_DATE('${asOfDate}', 'YYYY-MM-DD')`
+      : `t.trandate >= TO_DATE('${startDate}', 'YYYY-MM-DD') AND t.trandate <= TO_DATE('${endDate}', 'YYYY-MM-DD')`;
+
+    const safeRateCol = rateColumn === 'currentrate' ? 'currentrate' : 'averagerate';
+    const useCer = Boolean(rootSub && rootSub.id && isNaN(subNum));
+    const cerJoin = useCer
+      ? ` LEFT JOIN consolidatedexchangerate cer ON cer.postingperiod = t.postingperiod AND cer.fromsubsidiary = tl.subsidiary AND cer.tosubsidiary = ${rootSub.id}`
+      : '';
+    const sumColsTier1 = useCer
+      ? `SUM(COALESCE(tal.debit, 0) * COALESCE(cer.${safeRateCol}, 1)) AS debit_amt, SUM(COALESCE(tal.credit, 0) * COALESCE(cer.${safeRateCol}, 1)) AS credit_amt, SUM(COALESCE(tal.amount, 0) * COALESCE(cer.${safeRateCol}, 1)) AS raw_amount`
+      : 'SUM(COALESCE(tal.debit, 0)) AS debit_amt, SUM(COALESCE(tal.credit, 0)) AS credit_amt, SUM(COALESCE(tal.amount, 0)) AS raw_amount';
+
+    const baseJoinTier1 = `FROM transaction t INNER JOIN transactionline tl ON tl.transaction = t.id INNER JOIN transactionaccountingline tal ON tal.transaction = t.id AND tal.transactionline = tl.id INNER JOIN account a ON a.id = tal.account INNER JOIN accountingperiod ap ON ap.id = t.postingperiod${cerJoin}`;
+    const baseWhereTier1 = `WHERE tal.posting = 'T' AND t.voided = 'F' AND (a.issummary = 'F' OR a.issummary IS NULL) AND tal.accountingbook = (SELECT id FROM accountingbook WHERE isprimary = 'T') ${typeClause} ${subFilterPlain}`;
+    const sqlTier1Period = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, ${sumColsTier1} ${baseJoinTier1} ${baseWhereTier1} AND ${periodDateWhere} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+    const sqlTier1Date = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, ${sumColsTier1} ${baseJoinTier1} ${baseWhereTier1} AND ${txnDateWhere} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+
+    const subJoinTier2 = flags && flags.oneWorld && isNaN(subNum) ? ' LEFT JOIN subsidiary sub ON sub.id = tl.subsidiary' : '';
+    const subFilterTier2 = !isNaN(subNum)
+      ? `AND tl.subsidiary = ${subNum}`
+      : (flags && flags.oneWorld ? "AND (sub.iselimination = 'F' OR sub.iselimination IS NULL)" : '');
+    const sqlTier2 = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(COALESCE(tal.debit, 0)) AS debit_amt, SUM(COALESCE(tal.credit, 0)) AS credit_amt, SUM(COALESCE(tal.amount, 0)) AS raw_amount FROM transaction t INNER JOIN transactionline tl ON tl.transaction = t.id INNER JOIN transactionaccountingline tal ON tal.transaction = t.id AND tal.transactionline = tl.id INNER JOIN account a ON a.id = tal.account${subJoinTier2} WHERE tal.posting = 'T' AND t.voided = 'F' ${typeClause} AND ${txnDateWhere} ${subFilterTier2} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+
+    const sqlTier3 = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(tal.amount) AS raw_amount FROM transactionaccountingline tal INNER JOIN transaction t ON t.id = tal.transaction INNER JOIN account a ON a.id = tal.account WHERE tal.posting = 'T' ${typeClause} AND ${txnDateWhere} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
+
+    try {
+      usedSqls.push(sqlTier1Period);
+      const periodRows = trySuiteQl(sqlTier1Period);
+      if (Array.isArray(periodRows) && periodRows.length > 0) {
+        return { rows: periodRows, consolidatedUsed: useCer, dateFilterMode: 'accountingperiod' };
+      }
+      // Retry Tier 1 with trandate bounds for mid-month windows or accounts with non-standard period dates
+      usedSqls.push(sqlTier1Date);
+      const dateRows = trySuiteQl(sqlTier1Date);
+      return { rows: dateRows || [], consolidatedUsed: useCer, dateFilterMode: 'trandate' };
+    } catch (e1) {
+      errors.push(`${label}_t1: ${e1.message}`);
+      try {
+        usedSqls.push(sqlTier2);
+        const rows2 = trySuiteQl(sqlTier2);
+        return { rows: rows2 || [], consolidatedUsed: false, dateFilterMode: 'trandate_t2' };
+      } catch (e2) {
+        errors.push(`${label}_t2: ${e2.message}`);
+        try {
+          usedSqls.push(sqlTier3);
+          const rows3 = trySuiteQl(sqlTier3);
+          return { rows: rows3 || [], consolidatedUsed: false, dateFilterMode: 'trandate_t3' };
+        } catch (e3) {
+          errors.push(`${label}_t3: ${e3.message}`);
+          return { rows: [], consolidatedUsed: false, dateFilterMode: 'error' };
+        }
+      }
+    }
+  }
+
+  function discoverAvailableGlYears(usedSqls, errors) {
+    const sql1 = "SELECT TO_CHAR(t.trandate, 'YYYY') AS fiscal_year, COUNT(DISTINCT t.id) AS txn_count, MIN(TO_CHAR(t.trandate, 'YYYY-MM-DD')) AS min_date, MAX(TO_CHAR(t.trandate, 'YYYY-MM-DD')) AS max_date FROM transactionaccountingline tal INNER JOIN transaction t ON t.id = tal.transaction INNER JOIN account a ON a.id = tal.account WHERE tal.posting = 'T' AND t.voided = 'F' AND a.accttype IN ('Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense') GROUP BY TO_CHAR(t.trandate, 'YYYY') ORDER BY fiscal_year DESC FETCH FIRST 10 ROWS ONLY";
+    const sql2 = "SELECT ap.periodname, TO_CHAR(ap.startdate, 'YYYY-MM-DD') AS startdate, TO_CHAR(ap.enddate, 'YYYY-MM-DD') AS enddate, COUNT(DISTINCT t.id) AS txn_count FROM transaction t INNER JOIN accountingperiod ap ON ap.id = t.postingperiod WHERE t.posting = 'T' AND ap.isquarter = 'F' AND ap.isyear = 'F' GROUP BY ap.periodname, ap.startdate, ap.enddate ORDER BY ap.startdate DESC FETCH FIRST 12 ROWS ONLY";
+    try {
+      if (usedSqls) usedSqls.push(sql1);
+      const rows = trySuiteQl(sql1);
+      const valid = (rows || []).filter((r) => r && (r.fiscal_year !== undefined && r.fiscal_year !== null && String(r.fiscal_year).trim() !== ''));
+      if (valid.length > 0) return valid;
+    } catch (e1) {
+      if (errors) errors.push(`discover_years_t1: ${e1.message}`);
+    }
+    try {
+      if (usedSqls) usedSqls.push(sql2);
+      const rows2 = trySuiteQl(sql2);
+      return (rows2 || []).filter((r) => r && r.periodname);
+    } catch (e2) {
+      if (errors) errors.push(`discover_years_t2: ${e2.message}`);
+      return [];
+    }
+  }
+
+  function pnlSectionForType(acctType) {
+    const t = String(acctType || '').toLowerCase();
+    if (t === 'income') return '1. 营业收入';
+    if (t === 'cogs') return '2. 营业成本';
+    if (t === 'expense') return '3. 营业费用';
+    if (t === 'othincome') return '4. 其他收入';
+    if (t === 'othexpense') return '5. 其他费用';
+    return '3. 营业费用';
+  }
+
+  function bsSectionForType(acctType) {
+    const t = String(acctType || '');
+    if (CURRENT_ASSET_TYPES.test(t)) return '1. 流动资产';
+    if (/^(FixedAsset|OthAsset)$/i.test(t)) return '2. 非流动资产';
+    if (CURRENT_LIAB_TYPES.test(t)) return '3. 流动负债';
+    if (/^LongTermLiab$/i.test(t)) return '4. 非流动负债';
+    return '5. 所有者权益';
   }
 
   function getFinancialVariance({ mode, startDate, endDate, priorStartDate, priorEndDate, subsidiaryId, maxRows } = {}) {
@@ -1412,17 +1681,14 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     let effectiveMode = reqMode;
     let budgetFallbackUsed = false;
     let isPreliminary = false;
+    let consolidatedUsed = false;
+    let availablePeriods = [];
     let rows = [];
 
-    const buildRow = (acctNum, acctName, acctType, actualRaw, compareRaw, isBudgetCompare) => {
+    const buildRowFromBalances = (acctNum, acctName, acctType, actualBal, compareBal) => {
       const isRevenue = /^(Income|OthIncome)$/i.test(String(acctType || ''));
-      const actual = round2(isRevenue ? -Number(actualRaw || 0) : Number(actualRaw || 0));
-      const rawCmp = Number(compareRaw || 0);
-      const compare = round2(
-        isBudgetCompare
-          ? (isRevenue ? (rawCmp < 0 ? -rawCmp : rawCmp) : rawCmp)
-          : (isRevenue ? -rawCmp : rawCmp)
-      );
+      const actual = round2(actualBal);
+      const compare = round2(compareBal);
       const varianceAmount = round2(actual - compare);
       const variancePct = compare !== 0 ? Math.round((varianceAmount / Math.abs(compare)) * 1000) / 10 : null;
       let direction = '持平';
@@ -1463,7 +1729,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       let prevTxns = allTxns.filter((t) => inWindow(t, priorStart, priorEnd) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')));
 
       // When default calendar window misses seeded 2026 dataset dates, compare the latest 2 periods in data
-      if (curTxns.length === 0 && !isIsoDate(startDate) && !isIsoDate(endDate)) {
+      if (curTxns.length === 0 && !parseSinglePeriodBound(startDate) && !parseSinglePeriodBound(endDate)) {
         const months = Array.from(new Set(
           allTxns
             .filter((t) => /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')) && /^\d{4}-\d{2}/.test(String(t.trandate || '')))
@@ -1493,9 +1759,9 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         .reduce((s, t) => s + (Number(t.total || 0) || 0), 0);
 
       rows = [
-        buildRow('4000', '主营业务收入 (CustInvc)', 'Income', -sumByType(curTxns, 'CustInvc'), -sumByType(prevTxns, 'CustInvc'), false),
-        buildRow('5000', '采购与营业成本 (VendBill)', 'COGS', sumByType(curTxns, 'VendBill'), sumByType(prevTxns, 'VendBill'), false),
-        buildRow('6000', '期间费用与调整 (Journal)', 'Expense', sumByType(curTxns, 'Journal'), sumByType(prevTxns, 'Journal'), false)
+        buildRowFromBalances('4000', '主营业务收入 (CustInvc)', 'Income', sumByType(curTxns, 'CustInvc'), sumByType(prevTxns, 'CustInvc')),
+        buildRowFromBalances('5000', '采购与营业成本 (VendBill)', 'COGS', sumByType(curTxns, 'VendBill'), sumByType(prevTxns, 'VendBill')),
+        buildRowFromBalances('6000', '期间费用与调整 (Journal)', 'Expense', sumByType(curTxns, 'Journal'), sumByType(prevTxns, 'Journal'))
       ].filter((r) => r.actual_amount !== 0 || r.compare_amount !== 0);
 
       try {
@@ -1505,29 +1771,22 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         isPreliminary = false;
       }
     } else {
-      const queryPeriodActuals = (s, e, label) => {
-        const subFilterJoin = !isNaN(subNum)
-          ? `AND tl.subsidiary = ${subNum}`
-          : (flags.oneWorld ? "AND (sub.iselimination = 'F' OR sub.iselimination IS NULL)" : '');
-        const subFilterPlain = !isNaN(subNum) ? `AND tl.subsidiary = ${subNum}` : '';
-        const sql1 = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(tl.netamount) AS raw_amount FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction INNER JOIN account a ON a.id = tl.account${flags.oneWorld && isNaN(subNum) ? ' LEFT JOIN subsidiary sub ON sub.id = tl.subsidiary' : ''} WHERE t.posting = 'T' AND t.void = 'F' AND a.accttype IN ('Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense') AND t.trandate >= TO_DATE('${s}', 'YYYY-MM-DD') AND t.trandate <= TO_DATE('${e}', 'YYYY-MM-DD') ${subFilterJoin} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
-        const sql2 = `SELECT a.id AS account_id, a.acctnumber, a.acctname, a.accttype, SUM(tl.netamount) AS raw_amount FROM transactionline tl INNER JOIN transaction t ON t.id = tl.transaction INNER JOIN account a ON a.id = tl.account WHERE t.posting = 'T' AND a.accttype IN ('Income', 'OthIncome', 'COGS', 'Expense', 'OthExpense') AND t.trandate >= TO_DATE('${s}', 'YYYY-MM-DD') AND t.trandate <= TO_DATE('${e}', 'YYYY-MM-DD') ${subFilterPlain} GROUP BY a.id, a.acctnumber, a.acctname, a.accttype ORDER BY a.acctnumber ASC FETCH FIRST ${fetchLimit} ROWS ONLY`;
-        try {
-          usedSqls.push(sql1);
-          return trySuiteQl(sql1);
-        } catch (e1) {
-          errors.push(`${label}_t1: ${e1.message}`);
-          try {
-            usedSqls.push(sql2);
-            return trySuiteQl(sql2);
-          } catch (e2) {
-            errors.push(`${label}_t2: ${e2.message}`);
-            return [];
-          }
-        }
-      };
-
-      const curRows = queryPeriodActuals(start, end, 'actual');
+      const rootSub = resolveRootSubsidiary(flags, subNum, usedSqls, errors);
+      const curRes = queryGlAccountBalances({
+        startDate: start,
+        endDate: end,
+        acctTypes: PNL_ACCT_TYPES,
+        subsidiaryId,
+        rateColumn: 'averagerate',
+        fetchLimit,
+        flags,
+        rootSub,
+        errors,
+        usedSqls,
+        label: 'actual'
+      });
+      const curRows = curRes.rows;
+      consolidatedUsed = curRes.consolidatedUsed;
       let cmpRows = [];
       let isBudgetCompare = false;
 
@@ -1542,16 +1801,56 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
           } else {
             budgetFallbackUsed = true;
             effectiveMode = 'prior_period';
-            cmpRows = queryPeriodActuals(priorStart, priorEnd, 'prior_fallback');
+            const pr = queryGlAccountBalances({
+              startDate: priorStart,
+              endDate: priorEnd,
+              acctTypes: PNL_ACCT_TYPES,
+              subsidiaryId,
+              rateColumn: 'averagerate',
+              fetchLimit,
+              flags,
+              rootSub,
+              errors,
+              usedSqls,
+              label: 'prior_fallback'
+            });
+            cmpRows = pr.rows;
           }
         } catch (eb) {
           errors.push(`budget: ${eb.message}`);
           budgetFallbackUsed = true;
           effectiveMode = 'prior_period';
-          cmpRows = queryPeriodActuals(priorStart, priorEnd, 'prior_fallback');
+          const pr = queryGlAccountBalances({
+            startDate: priorStart,
+            endDate: priorEnd,
+            acctTypes: PNL_ACCT_TYPES,
+            subsidiaryId,
+            rateColumn: 'averagerate',
+            fetchLimit,
+            flags,
+            rootSub,
+            errors,
+            usedSqls,
+            label: 'prior_fallback'
+          });
+          cmpRows = pr.rows;
         }
       } else {
-        cmpRows = queryPeriodActuals(priorStart, priorEnd, 'prior');
+        const pr = queryGlAccountBalances({
+          startDate: priorStart,
+          endDate: priorEnd,
+          acctTypes: PNL_ACCT_TYPES,
+          subsidiaryId,
+          rateColumn: 'averagerate',
+          fetchLimit,
+          flags,
+          rootSub,
+          errors,
+          usedSqls,
+          label: 'prior'
+        });
+        cmpRows = pr.rows;
+        consolidatedUsed = consolidatedUsed || pr.consolidatedUsed;
       }
 
       // Open-period check (non-fatal)
@@ -1573,18 +1872,28 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
             acctnumber: r.acctnumber || '',
             acctname: r.acctname || r.acctnumber || key,
             accttype: r.accttype || '',
-            actualRaw: 0,
-            compareRaw: 0
+            actualBal: 0,
+            compareBal: 0
           });
         }
         const entry = acctMap.get(key);
-        if (isActual) entry.actualRaw += Number(r.raw_amount || 0) || 0;
-        else entry.compareRaw += Number(r.raw_amount || 0) || 0;
+        if (isActual) {
+          entry.actualBal += computeNormalBalance(r.accttype || entry.accttype, r);
+        } else if (isBudgetCompare) {
+          const isRev = /^(Income|OthIncome)$/i.test(String(r.accttype || entry.accttype || ''));
+          const rawCmp = Number(r.raw_amount || 0) || 0;
+          entry.compareBal += isRev ? (rawCmp < 0 ? -rawCmp : rawCmp) : rawCmp;
+        } else {
+          entry.compareBal += computeNormalBalance(r.accttype || entry.accttype, r);
+        }
       };
       for (const r of curRows) upsert(r, true);
       for (const r of cmpRows) upsert(r, false);
 
-      rows = Array.from(acctMap.values()).map((a) => buildRow(a.acctnumber, a.acctname, a.accttype, a.actualRaw, a.compareRaw, isBudgetCompare));
+      rows = Array.from(acctMap.values()).map((a) => buildRowFromBalances(a.acctnumber, a.acctname, a.accttype, a.actualBal, a.compareBal));
+      if (rows.length === 0) {
+        availablePeriods = discoverAvailableGlYears(usedSqls, errors);
+      }
     }
 
     rows.sort((a, b) => Math.abs(b.variance_amount) - Math.abs(a.variance_amount));
@@ -1614,9 +1923,13 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     const caveats = [];
     const scopeLabel = !isNaN(subNum)
       ? `Subsidiary #${subNum}`
-      : (flags.oneWorld ? '未抵消汇总 (Pre-Elimination Aggregate)' : '单一公司');
-    if (flags.oneWorld && isNaN(subNum)) {
+      : (flags.oneWorld
+        ? (consolidatedUsed ? '合并折算口径 (Primary Book + Consolidated Rate)' : '未抵消汇总 (Pre-Elimination Aggregate)')
+        : '单一公司');
+    if (flags.oneWorld && isNaN(subNum) && !consolidatedUsed) {
       caveats.push('多子公司未指定 Subsidiary，金额为未抵消汇总 (Pre-Elimination Aggregate)，不可直接等同于合并报表。');
+    } else if (flags.oneWorld && isNaN(subNum) && consolidatedUsed) {
+      caveats.push('多子公司已按主账簿与 Consolidated Exchange Rate (Average Rate) 折算，内部抵消规则请以 NetSuite 原生标准利润表为准。');
     }
     if (isPreliminary) {
       caveats.push('包含未关账会计期间，数据为初步值 (Preliminary — Open Period)。');
@@ -1630,6 +1943,8 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
       matched: rows.length > 0,
       title: effectiveMode === 'budget' ? '财务差异分析（实际 vs 预算）' : '财务差异分析（实际 vs 上期）',
       purpose: `${start} ~ ${end} ${effectiveMode === 'budget' ? '实际 vs 预算' : `对比 ${priorStart} ~ ${priorEnd}`}`,
+      nativeReportUrl: NATIVE_REPORT_URLS.income_statement,
+      availablePeriods: availablePeriods.length ? availablePeriods : undefined,
       summary: {
         mode: effectiveMode,
         startDate: start,
@@ -1638,6 +1953,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         priorEndDate: priorEnd,
         scopeLabel,
         isPreliminary,
+        consolidatedUsed,
         totalRevenueActual,
         totalRevenueCompare,
         totalExpenseActual,
@@ -1645,8 +1961,576 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
         netIncomeActual,
         netIncomeCompare,
         accountCount: rows.length,
+        availablePeriods: availablePeriods.length ? availablePeriods : undefined,
         caveats
       },
+      rows,
+      rowCount: rows.length,
+      sql: usedSqls.join(' ; '),
+      lookupErrors: errors.length ? errors : undefined
+    };
+  }
+
+  function normalizeReportType(rawType, hasCompare) {
+    const s = String(rawType || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (s === 'balance_sheet' || s === 'bs' || s === 'balance') return 'balance_sheet';
+    if (s === 'trial_balance' || s === 'tb' || s === 'trial') return 'trial_balance';
+    if (s === 'comparative_income_statement' || s === 'comparative_pnl' || s === 'compare_income' || s === 'compare_pnl') {
+      return 'comparative_income_statement';
+    }
+    if (hasCompare) return 'comparative_income_statement';
+    return 'income_statement';
+  }
+
+  function runFinancialReport({ reportType, startDate, endDate, compareStartDate, compareEndDate, subsidiaryId, maxRows } = {}) {
+    const isSim = configService.isLocalSimulator();
+    const flags = getFeatureFlags();
+    const limit = Math.min(200, Math.max(1, Number(maxRows || 100)));
+    const fetchLimit = Math.min(300, Math.max(limit, 200));
+    const subNum = parseNumericId(subsidiaryId);
+    const hasCompareInput = Boolean((compareStartDate !== undefined && String(compareStartDate).trim()) || (compareEndDate !== undefined && String(compareEndDate).trim()));
+    const normType = normalizeReportType(reportType, hasCompareInput);
+    const isComparative = normType === 'comparative_income_statement';
+    const nativeReportUrl = NATIVE_REPORT_URLS[normType] || NATIVE_REPORT_URLS.income_statement;
+
+    const now = new Date();
+    const todayIso = formatUtcIsoDate(now);
+    const curYearStart = `${now.getUTCFullYear()}-01-01`;
+    const primaryNorm = normalizePeriodRange(startDate, endDate);
+    let start = primaryNorm.start || curYearStart;
+    let end = primaryNorm.end || todayIso;
+    if (normType === 'balance_sheet') {
+      end = primaryNorm.end || primaryNorm.start || todayIso;
+      start = end;
+    }
+
+    let compareStart = '';
+    let compareEnd = '';
+    if (isComparative) {
+      const cmpNorm = normalizePeriodRange(compareStartDate, compareEndDate);
+      if (cmpNorm.start && cmpNorm.end) {
+        compareStart = cmpNorm.start;
+        compareEnd = cmpNorm.end;
+      } else {
+        const shifted = shiftYearRange(start, end, -1);
+        compareStart = shifted ? shifted.start : `${Number(start.slice(0, 4)) - 1}-01-01`;
+        compareEnd = shifted ? shifted.end : `${Number(end.slice(0, 4)) - 1}-12-31`;
+      }
+    }
+
+    const errors = [];
+    const usedSqls = [];
+    const caveats = [];
+    let isPreliminary = false;
+    let consolidatedUsed = false;
+    let availablePeriods = [];
+    let rows = [];
+    let summary = {};
+    let title = '';
+    let purpose = '';
+
+    const summarizePnlTotals = (list, field) => {
+      let revenue = 0;
+      let cogs = 0;
+      let operatingExpense = 0;
+      let otherIncome = 0;
+      let otherExpense = 0;
+      for (const r of list) {
+        const val = Number(r[field] || 0) || 0;
+        const t = String(r.accttype || '').toLowerCase();
+        if (t === 'income') revenue += val;
+        else if (t === 'cogs') cogs += val;
+        else if (t === 'expense') operatingExpense += val;
+        else if (t === 'othincome') otherIncome += val;
+        else if (t === 'othexpense') otherExpense += val;
+      }
+      revenue = round2(revenue);
+      cogs = round2(cogs);
+      operatingExpense = round2(operatingExpense);
+      otherIncome = round2(otherIncome);
+      otherExpense = round2(otherExpense);
+      const grossProfit = round2(revenue - cogs);
+      const operatingIncome = round2(grossProfit - operatingExpense);
+      const netIncome = round2(operatingIncome + otherIncome - otherExpense);
+      const grossMarginPct = revenue !== 0 ? Math.round((grossProfit / Math.abs(revenue)) * 1000) / 10 : null;
+      const netMarginPct = revenue !== 0 ? Math.round((netIncome / Math.abs(revenue)) * 1000) / 10 : null;
+      return { revenue, cogs, grossProfit, grossMarginPct, operatingExpense, operatingIncome, otherIncome, otherExpense, netIncome, netMarginPct };
+    };
+
+    if (isSim) {
+      const simSql = 'SELECT * FROM transaction FETCH FIRST 200 ROWS ONLY';
+      usedSqls.push(simSql);
+      let allTxns = [];
+      try {
+        allTxns = trySuiteQl(simSql);
+      } catch (e) {
+        return { ok: false, reportType: normType, error: e.message || String(e), sql: simSql, rowCount: 0, rows: [] };
+      }
+      if (!isNaN(subNum)) allTxns = allTxns.filter((t) => Number(t.subsidiary) === subNum);
+
+      const inWin = (t, s, e) => {
+        const dt = String(t.trandate || '').slice(0, 10);
+        return dt >= s && dt <= e;
+      };
+      const sumType = (list, tp) => round2(
+        list.filter((t) => String(t.type || '').toLowerCase() === tp.toLowerCase())
+          .reduce((s, t) => s + (Number(t.total || 0) || 0), 0)
+      );
+
+      if (normType === 'balance_sheet') {
+        title = '资产负债表 (Balance Sheet)';
+        purpose = `截至 ${end}`;
+        let arTotal = 0;
+        try {
+          const cSql = 'SELECT * FROM customer FETCH FIRST 200 ROWS ONLY';
+          usedSqls.push(cSql);
+          const custs = trySuiteQl(cSql);
+          arTotal = round2(custs.reduce((s, c) => s + (Number(c.balance || 0) || 0), 0));
+        } catch (_) { arTotal = 0; }
+        const upto = allTxns.filter((t) => String(t.trandate || '').slice(0, 10) <= end);
+        const apTotal = sumType(upto, 'VendBill');
+        const netInc = round2(sumType(upto, 'CustInvc') - sumType(upto, 'VendBill') - sumType(upto, 'Journal'));
+        rows = [
+          { section: '1. 流动资产', acctnumber: '1120', acctname: '应收账款 (Accounts Receivable)', accttype: 'AcctRec', amount: arTotal },
+          { section: '3. 流动负债', acctnumber: '2000', acctname: '应付账款 (Accounts Payable)', accttype: 'AcctPay', amount: apTotal },
+          { section: '5. 所有者权益', acctnumber: '3900', acctname: '未分配利润/累计净损益 (Calculated Net Income)', accttype: 'Equity', amount: netInc }
+        ];
+        const totalAssets = arTotal;
+        const totalLiabilities = apTotal;
+        const totalEquity = netInc;
+        summary = {
+          asOfDate: end,
+          totalAssets,
+          totalLiabilities,
+          totalEquity,
+          cumulativeNetIncome: netInc,
+          balanceCheckDiff: round2(totalAssets - (totalLiabilities + totalEquity)),
+          accountCount: rows.length,
+          scopeLabel: !isNaN(subNum) ? `Subsidiary #${subNum}` : '本地仿真环境 (Simulator)',
+          isPreliminary: true,
+          caveats: ['本地仿真数据仅按交易主表模拟生成，不包含完整总账科目分录。']
+        };
+      } else if (normType === 'trial_balance') {
+        title = '试算平衡表 (Trial Balance)';
+        purpose = `${start} ~ ${end}`;
+        const win = allTxns.filter((t) => inWin(t, start, end));
+        const rev = sumType(win, 'CustInvc');
+        const cogs = sumType(win, 'VendBill');
+        const exp = sumType(win, 'Journal');
+        rows = [
+          { acctnumber: '4000', acctname: '主营业务收入 (CustInvc)', accttype: 'Income', debit_amount: 0, credit_amount: rev, net_balance: round2(-rev) },
+          { acctnumber: '5000', acctname: '采购与营业成本 (VendBill)', accttype: 'COGS', debit_amount: cogs, credit_amount: 0, net_balance: cogs },
+          { acctnumber: '6000', acctname: '期间费用与调整 (Journal)', accttype: 'Expense', debit_amount: exp, credit_amount: 0, net_balance: exp }
+        ];
+        const totalDebit = round2(rows.reduce((s, r) => s + r.debit_amount, 0));
+        const totalCredit = round2(rows.reduce((s, r) => s + r.credit_amount, 0));
+        summary = {
+          startDate: start,
+          endDate: end,
+          totalDebit,
+          totalCredit,
+          outOfBalance: round2(totalDebit - totalCredit),
+          accountCount: rows.length,
+          scopeLabel: !isNaN(subNum) ? `Subsidiary #${subNum}` : '本地仿真环境 (Simulator)',
+          isPreliminary: true,
+          caveats: ['本地仿真环境未生成复式借贷凭证，借贷合计仅供参考。']
+        };
+      } else {
+        title = isComparative ? '对比利润表 (Comparative Income Statement)' : '利润表 (Income Statement)';
+        purpose = isComparative ? `${start} ~ ${end} 对比 ${compareStart} ~ ${compareEnd}` : `${start} ~ ${end}`;
+        const curTxns = allTxns.filter((t) => inWin(t, start, end) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || '')));
+        const cmpTxns = isComparative ? allTxns.filter((t) => inWin(t, compareStart, compareEnd) && /^(CustInvc|VendBill|Journal)$/i.test(String(t.type || ''))) : [];
+        const base = [
+          { section: '1. 营业收入', acctnumber: '4000', acctname: '主营业务收入 (CustInvc)', accttype: 'Income', cur: sumType(curTxns, 'CustInvc'), cmp: sumType(cmpTxns, 'CustInvc') },
+          { section: '2. 营业成本', acctnumber: '5000', acctname: '采购与营业成本 (VendBill)', accttype: 'COGS', cur: sumType(curTxns, 'VendBill'), cmp: sumType(cmpTxns, 'VendBill') },
+          { section: '3. 营业费用', acctnumber: '6000', acctname: '期间费用与调整 (Journal)', accttype: 'Expense', cur: sumType(curTxns, 'Journal'), cmp: sumType(cmpTxns, 'Journal') }
+        ].filter((r) => r.cur !== 0 || r.cmp !== 0);
+        rows = base.map((b) => isComparative
+          ? {
+            section: b.section,
+            acctnumber: b.acctnumber,
+            acctname: b.acctname,
+            accttype: b.accttype,
+            current_amount: b.cur,
+            compare_amount: b.cmp,
+            variance_amount: round2(b.cur - b.cmp),
+            variance_pct: pctChange(b.cur, b.cmp)
+          }
+          : {
+            section: b.section,
+            acctnumber: b.acctnumber,
+            acctname: b.acctname,
+            accttype: b.accttype,
+            amount: b.cur
+          }
+        );
+        const curSum = summarizePnlTotals(rows, isComparative ? 'current_amount' : 'amount');
+        summary = Object.assign({
+          startDate: start,
+          endDate: end,
+          compareStartDate: isComparative ? compareStart : undefined,
+          compareEndDate: isComparative ? compareEnd : undefined,
+          scopeLabel: !isNaN(subNum) ? `Subsidiary #${subNum}` : '本地仿真环境 (Simulator)',
+          isPreliminary: true,
+          accountCount: rows.length
+        }, curSum);
+        if (isComparative) {
+          const cmpSum = summarizePnlTotals(rows, 'compare_amount');
+          Object.assign(summary, {
+            compareRevenue: cmpSum.revenue,
+            compareCogs: cmpSum.cogs,
+            compareGrossProfit: cmpSum.grossProfit,
+            compareOperatingExpense: cmpSum.operatingExpense,
+            compareOperatingIncome: cmpSum.operatingIncome,
+            compareOtherIncome: cmpSum.otherIncome,
+            compareOtherExpense: cmpSum.otherExpense,
+            compareNetIncome: cmpSum.netIncome,
+            revenueVariance: round2(curSum.revenue - cmpSum.revenue),
+            revenueVariancePct: pctChange(curSum.revenue, cmpSum.revenue),
+            grossProfitVariance: round2(curSum.grossProfit - cmpSum.grossProfit),
+            grossProfitVariancePct: pctChange(curSum.grossProfit, cmpSum.grossProfit),
+            netIncomeVariance: round2(curSum.netIncome - cmpSum.netIncome),
+            netIncomeVariancePct: pctChange(curSum.netIncome, cmpSum.netIncome)
+          });
+        }
+        caveats.push('本地仿真模式基于交易主表模拟，生产环境自动切换至 NetSuite 总账表 (transactionaccountingline)。');
+        summary.caveats = caveats;
+      }
+    } else {
+      const rootSub = resolveRootSubsidiary(flags, subNum, usedSqls, errors);
+      try {
+        const opStart = isComparative && compareStart < start ? compareStart : start;
+        const opSql = normType === 'balance_sheet'
+          ? `SELECT periodname FROM accountingperiod WHERE closed = 'F' AND isquarter = 'F' AND isyear = 'F' AND enddate <= TO_DATE('${end}', 'YYYY-MM-DD') FETCH FIRST 5 ROWS ONLY`
+          : `SELECT periodname FROM accountingperiod WHERE closed = 'F' AND isquarter = 'F' AND isyear = 'F' AND startdate <= TO_DATE('${end}', 'YYYY-MM-DD') AND enddate >= TO_DATE('${opStart}', 'YYYY-MM-DD') FETCH FIRST 5 ROWS ONLY`;
+        usedSqls.push(opSql);
+        const openHits = trySuiteQl(opSql);
+        isPreliminary = Array.isArray(openHits) && openHits.length > 0;
+      } catch (_) {
+        isPreliminary = false;
+      }
+
+      if (normType === 'balance_sheet') {
+        title = '资产负债表 (Balance Sheet)';
+        purpose = `截至 ${end}`;
+        const bsRes = queryGlAccountBalances({
+          asOfDate: end,
+          acctTypes: BS_ACCT_TYPES,
+          subsidiaryId,
+          rateColumn: 'currentrate',
+          fetchLimit,
+          flags,
+          rootSub,
+          errors,
+          usedSqls,
+          label: 'bs'
+        });
+        consolidatedUsed = bsRes.consolidatedUsed;
+        const pnlRes = queryGlAccountBalances({
+          asOfDate: end,
+          acctTypes: PNL_ACCT_TYPES,
+          subsidiaryId,
+          rateColumn: 'averagerate',
+          fetchLimit,
+          flags,
+          rootSub,
+          errors,
+          usedSqls,
+          label: 'bs_net_income'
+        });
+        const pnlTemp = pnlRes.rows.map((r) => ({
+          accttype: r.accttype || '',
+          amount: computeNormalBalance(r.accttype, r)
+        }));
+        const cumulativeNetIncome = summarizePnlTotals(pnlTemp, 'amount').netIncome;
+
+        const acctMap = new Map();
+        for (const r of bsRes.rows) {
+          const key = String(r.account_id || r.acctnumber || r.acctname || '');
+          if (!key) continue;
+          if (!acctMap.has(key)) {
+            acctMap.set(key, {
+              section: bsSectionForType(r.accttype),
+              acctnumber: String(r.acctnumber || ''),
+              acctname: String(r.acctname || r.acctnumber || key),
+              accttype: String(r.accttype || ''),
+              amount: 0
+            });
+          }
+          acctMap.get(key).amount += computeNormalBalance(r.accttype, r);
+        }
+        rows = Array.from(acctMap.values()).map((r) => Object.assign({}, r, { amount: round2(r.amount) }));
+        if (cumulativeNetIncome !== 0 || rows.length > 0) {
+          rows.push({
+            section: '5. 所有者权益',
+            acctnumber: 'CALC-NI',
+            acctname: '未分配利润/累计净损益 (Calculated Net Income)',
+            accttype: 'Equity',
+            amount: cumulativeNetIncome
+          });
+        }
+        rows.sort((a, b) => (BS_SECTION_ORDER[a.section] || 9) - (BS_SECTION_ORDER[b.section] || 9) || a.acctnumber.localeCompare(b.acctnumber));
+        const totalAssets = round2(rows.filter((r) => r.section === '1. 流动资产' || r.section === '2. 非流动资产').reduce((s, r) => s + r.amount, 0));
+        const totalLiabilities = round2(rows.filter((r) => r.section === '3. 流动负债' || r.section === '4. 非流动负债').reduce((s, r) => s + r.amount, 0));
+        const totalEquity = round2(rows.filter((r) => r.section === '5. 所有者权益').reduce((s, r) => s + r.amount, 0));
+        rows = rows.slice(0, limit);
+        if (rows.length === 0) availablePeriods = discoverAvailableGlYears(usedSqls, errors);
+
+        const scopeLabel = !isNaN(subNum)
+          ? `Subsidiary #${subNum}`
+          : (flags.oneWorld
+            ? (consolidatedUsed ? '合并折算口径 (Primary Book + Current Rate)' : '未抵消汇总 (Pre-Elimination Aggregate)')
+            : '单一公司');
+        if (flags.oneWorld && isNaN(subNum) && !consolidatedUsed) {
+          caveats.push('多子公司未指定 Subsidiary，金额为未抵消汇总 (Pre-Elimination Aggregate)，不可直接等同于合并报表。');
+        } else if (flags.oneWorld && isNaN(subNum) && consolidatedUsed) {
+          caveats.push('资产负债表已按主账簿与 Consolidated Exchange Rate (Current Rate) 折算，内部抵消与留存收益结转请以 NetSuite 原生报表核对。');
+        }
+        if (isPreliminary) caveats.push('包含未关账会计期间，数据为初步值 (Preliminary — Open Period)。');
+        summary = {
+          asOfDate: end,
+          totalAssets,
+          totalLiabilities,
+          totalEquity,
+          cumulativeNetIncome,
+          balanceCheckDiff: round2(totalAssets - (totalLiabilities + totalEquity)),
+          accountCount: rows.length,
+          scopeLabel,
+          isPreliminary,
+          consolidatedUsed,
+          availablePeriods: availablePeriods.length ? availablePeriods : undefined,
+          caveats
+        };
+      } else if (normType === 'trial_balance') {
+        title = '试算平衡表 (Trial Balance)';
+        purpose = `${start} ~ ${end}`;
+        const tbRes = queryGlAccountBalances({
+          startDate: start,
+          endDate: end,
+          subsidiaryId,
+          rateColumn: 'averagerate',
+          fetchLimit,
+          flags,
+          rootSub,
+          errors,
+          usedSqls,
+          label: 'tb'
+        });
+        consolidatedUsed = tbRes.consolidatedUsed;
+        const acctMap = new Map();
+        for (const r of tbRes.rows) {
+          const key = String(r.account_id || r.acctnumber || r.acctname || '');
+          if (!key) continue;
+          if (!acctMap.has(key)) {
+            acctMap.set(key, {
+              acctnumber: String(r.acctnumber || ''),
+              acctname: String(r.acctname || r.acctnumber || key),
+              accttype: String(r.accttype || ''),
+              debit_amount: 0,
+              credit_amount: 0
+            });
+          }
+          const e = acctMap.get(key);
+          const hasDr = r.debit_amt !== undefined && r.debit_amt !== null;
+          const hasCr = r.credit_amt !== undefined && r.credit_amt !== null;
+          if (hasDr || hasCr) {
+            e.debit_amount += Number(r.debit_amt || 0) || 0;
+            e.credit_amount += Number(r.credit_amt || 0) || 0;
+          } else {
+            const raw = Number(r.raw_amount || 0) || 0;
+            if (raw >= 0) e.debit_amount += raw;
+            else e.credit_amount += -raw;
+          }
+        }
+        rows = Array.from(acctMap.values()).map((e) => {
+          const debit_amount = round2(e.debit_amount);
+          const credit_amount = round2(e.credit_amount);
+          return {
+            acctnumber: e.acctnumber,
+            acctname: e.acctname,
+            accttype: e.accttype,
+            debit_amount,
+            credit_amount,
+            net_balance: round2(debit_amount - credit_amount)
+          };
+        }).sort((a, b) => a.acctnumber.localeCompare(b.acctnumber));
+        const totalDebit = round2(rows.reduce((s, r) => s + r.debit_amount, 0));
+        const totalCredit = round2(rows.reduce((s, r) => s + r.credit_amount, 0));
+        rows = rows.slice(0, limit);
+        if (rows.length === 0) availablePeriods = discoverAvailableGlYears(usedSqls, errors);
+
+        const scopeLabel = !isNaN(subNum)
+          ? `Subsidiary #${subNum}`
+          : (flags.oneWorld
+            ? (consolidatedUsed ? '合并折算口径 (Primary Book + Average Rate)' : '未抵消汇总 (Pre-Elimination Aggregate)')
+            : '单一公司');
+        if (flags.oneWorld && isNaN(subNum) && !consolidatedUsed) {
+          caveats.push('多子公司未指定 Subsidiary，金额为未抵消汇总 (Pre-Elimination Aggregate)。');
+        }
+        if (isPreliminary) caveats.push('包含未关账会计期间，数据为初步值 (Preliminary — Open Period)。');
+        summary = {
+          startDate: start,
+          endDate: end,
+          totalDebit,
+          totalCredit,
+          outOfBalance: round2(totalDebit - totalCredit),
+          accountCount: rows.length,
+          scopeLabel,
+          isPreliminary,
+          consolidatedUsed,
+          availablePeriods: availablePeriods.length ? availablePeriods : undefined,
+          caveats
+        };
+      } else {
+        title = isComparative ? '对比利润表 (Comparative Income Statement)' : '利润表 (Income Statement)';
+        purpose = isComparative ? `${start} ~ ${end} 对比 ${compareStart} ~ ${compareEnd}` : `${start} ~ ${end}`;
+        const curRes = queryGlAccountBalances({
+          startDate: start,
+          endDate: end,
+          acctTypes: PNL_ACCT_TYPES,
+          subsidiaryId,
+          rateColumn: 'averagerate',
+          fetchLimit,
+          flags,
+          rootSub,
+          errors,
+          usedSqls,
+          label: 'pnl_cur'
+        });
+        consolidatedUsed = curRes.consolidatedUsed;
+        const cmpRes = isComparative
+          ? queryGlAccountBalances({
+            startDate: compareStart,
+            endDate: compareEnd,
+            acctTypes: PNL_ACCT_TYPES,
+            subsidiaryId,
+            rateColumn: 'averagerate',
+            fetchLimit,
+            flags,
+            rootSub,
+            errors,
+            usedSqls,
+            label: 'pnl_cmp'
+          })
+          : { rows: [], consolidatedUsed: false };
+        consolidatedUsed = consolidatedUsed || cmpRes.consolidatedUsed;
+
+        const acctMap = new Map();
+        const upsert = (r, isCur) => {
+          const key = String(r.account_id || r.acctnumber || r.acctname || '');
+          if (!key) return;
+          if (!acctMap.has(key)) {
+            acctMap.set(key, {
+              section: pnlSectionForType(r.accttype),
+              acctnumber: String(r.acctnumber || ''),
+              acctname: String(r.acctname || r.acctnumber || key),
+              accttype: String(r.accttype || ''),
+              cur: 0,
+              cmp: 0
+            });
+          }
+          const e = acctMap.get(key);
+          const bal = computeNormalBalance(r.accttype || e.accttype, r);
+          if (isCur) e.cur += bal;
+          else e.cmp += bal;
+        };
+        for (const r of curRes.rows) upsert(r, true);
+        for (const r of cmpRes.rows) upsert(r, false);
+
+        const allMapped = Array.from(acctMap.values()).map((e) => {
+          const cur = round2(e.cur);
+          const cmp = round2(e.cmp);
+          if (isComparative) {
+            return {
+              section: e.section,
+              acctnumber: e.acctnumber,
+              acctname: e.acctname,
+              accttype: e.accttype,
+              current_amount: cur,
+              compare_amount: cmp,
+              variance_amount: round2(cur - cmp),
+              variance_pct: pctChange(cur, cmp)
+            };
+          }
+          return {
+            section: e.section,
+            acctnumber: e.acctnumber,
+            acctname: e.acctname,
+            accttype: e.accttype,
+            amount: cur
+          };
+        }).sort((a, b) => (PNL_SECTION_ORDER[a.section] || 9) - (PNL_SECTION_ORDER[b.section] || 9) || a.acctnumber.localeCompare(b.acctnumber));
+
+        const curSum = summarizePnlTotals(allMapped, isComparative ? 'current_amount' : 'amount');
+        rows = allMapped.slice(0, limit);
+        if (allMapped.length === 0) {
+          availablePeriods = discoverAvailableGlYears(usedSqls, errors);
+        }
+
+        const scopeLabel = !isNaN(subNum)
+          ? `Subsidiary #${subNum}`
+          : (flags.oneWorld
+            ? (consolidatedUsed ? '合并折算口径 (Primary Book + Average Rate)' : '未抵消汇总 (Pre-Elimination Aggregate)')
+            : '单一公司');
+        if (flags.oneWorld && isNaN(subNum) && !consolidatedUsed) {
+          caveats.push('多子公司未指定 Subsidiary，金额为未抵消汇总 (Pre-Elimination Aggregate)，不可直接等同于合并报表。');
+        } else if (flags.oneWorld && isNaN(subNum) && consolidatedUsed) {
+          caveats.push('已按主账簿与 Consolidated Exchange Rate (Average Rate) 折算，内部抵消规则请以 NetSuite 原生标准利润表核对。');
+        }
+        if (isPreliminary) caveats.push('包含未关账会计期间，数据为初步值 (Preliminary — Open Period)。');
+        if (allMapped.length === 0) {
+          caveats.push('所选期间未查询到过账损益分录（可能是该期间无数据或当前角色无总账科目查看权限）。');
+        }
+
+        summary = Object.assign({
+          startDate: start,
+          endDate: end,
+          compareStartDate: isComparative ? compareStart : undefined,
+          compareEndDate: isComparative ? compareEnd : undefined,
+          scopeLabel,
+          isPreliminary,
+          consolidatedUsed,
+          accountCount: allMapped.length,
+          availablePeriods: availablePeriods.length ? availablePeriods : undefined,
+          caveats
+        }, curSum);
+
+        if (isComparative) {
+          const cmpSum = summarizePnlTotals(allMapped, 'compare_amount');
+          Object.assign(summary, {
+            compareRevenue: cmpSum.revenue,
+            compareCogs: cmpSum.cogs,
+            compareGrossProfit: cmpSum.grossProfit,
+            compareOperatingExpense: cmpSum.operatingExpense,
+            compareOperatingIncome: cmpSum.operatingIncome,
+            compareOtherIncome: cmpSum.otherIncome,
+            compareOtherExpense: cmpSum.otherExpense,
+            compareNetIncome: cmpSum.netIncome,
+            revenueVariance: round2(curSum.revenue - cmpSum.revenue),
+            revenueVariancePct: pctChange(curSum.revenue, cmpSum.revenue),
+            grossProfitVariance: round2(curSum.grossProfit - cmpSum.grossProfit),
+            grossProfitVariancePct: pctChange(curSum.grossProfit, cmpSum.grossProfit),
+            netIncomeVariance: round2(curSum.netIncome - cmpSum.netIncome),
+            netIncomeVariancePct: pctChange(curSum.netIncome, cmpSum.netIncome)
+          });
+        }
+      }
+    }
+
+    const emptyHint = rows.length === 0 && availablePeriods.length
+      ? `所选期间无过账总账数据。账号内有数据的期间/年份：${availablePeriods.map((p) => p.fiscal_year ? `${p.fiscal_year}年(${p.txn_count}笔)` : `${p.periodname}(${p.txn_count}笔)`).join('、')}`
+      : undefined;
+
+    return {
+      ok: true,
+      matched: rows.length > 0,
+      reportType: normType,
+      title,
+      purpose,
+      nativeReportUrl,
+      availablePeriods: availablePeriods.length ? availablePeriods : undefined,
+      emptyHint,
+      summary,
       rows,
       rowCount: rows.length,
       sql: usedSqls.join(' ; '),
@@ -2336,6 +3220,7 @@ define(['N/query', 'N/search', 'N/record', 'N/runtime', '../core/sql_guard', '..
     getArAging,
     getApAging,
     getPeriodCloseStatus,
+    runFinancialReport,
     getFinancialVariance,
     getCreditExposure,
     getItemAvailability,

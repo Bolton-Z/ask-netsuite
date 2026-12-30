@@ -322,3 +322,81 @@ test('admin bootstrap auto-backfills missing GPT-OSS and Gemini models on legacy
   assert.equal(admCfg.data.availableNsModels.length, 5);
 });
 
+test('financial prompt routes to run_financial_report, loop exhaustion triggers synthesis (never generic stub), and raw run_suiteql does not clobber financial Canvas', () => {
+  const { env, router } = setup();
+  const admin = env.state.users.find((u) => u.isAdmin);
+  env.setCurrentUser(admin);
+  env.resetGovernance(1000);
+
+  let offered = [];
+  let synthCalled = false;
+  let roundCounter = 0;
+  env.setLlmHandler((opts) => {
+    if (roundCounter === 0) {
+      offered = (opts.tools || []).map((t) => t.name);
+    }
+    if (!opts.tools || opts.tools.length === 0) {
+      synthCalled = true;
+      assert.ok(String(opts.prompt || '').includes('run_financial_report'), 'synthesis prompt must include run_financial_report result');
+      return {
+        text: '2026 年对比 2025 年利润表分析已完成：营业收入与净利润明细请见右侧 AI Canvas。',
+        model: opts.modelFamily,
+        toolCalls: [],
+        citations: []
+      };
+    }
+    roundCounter++;
+    if (roundCounter === 1) {
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'run_financial_report', parameters: { reportType: 'comparative_income_statement', startDate: '2026', compareStartDate: '2025' } }],
+        citations: []
+      };
+    }
+    // Subsequent rounds keep emitting exploratory run_suiteql with empty text (reproduces Gemini 3.8 Flash screenshot bug)
+    return {
+      text: '',
+      model: opts.modelFamily,
+      toolCalls: [{ name: 'run_suiteql', parameters: { sql: 'SELECT id, tranid, total FROM transaction FETCH FIRST 5 ROWS ONLY', purpose: 'Check raw txns' } }],
+      citations: []
+    };
+  });
+
+  const res = router.handleRequest({ action: 'chat_send', payload: { message: '那查询24年和23年的利润情况，对比分析' } });
+  assert.equal(res.ok, true);
+  assert.ok(offered.includes('run_financial_report'), `Expected run_financial_report in ${offered.join(',')}`);
+  assert.ok(offered.includes('get_financial_variance'), `Expected get_financial_variance in ${offered.join(',')}`);
+  assert.equal(synthCalled, true, 'must invoke plain-text synthesis when tool loop exhausts with empty text');
+  assert.notEqual(res.data.assistantMessage.content, '已完成处理。');
+  assert.ok(res.data.assistantMessage.content.includes('利润表分析'));
+  assert.equal(res.data.explanation.fallbackUsed, true);
+  assert.ok(String(res.data.explanation.fallbackReason || '').includes('TOOL_ROUNDS_LIMIT'));
+  assert.ok(res.data.canvas, 'must produce financial Canvas');
+  assert.equal(res.data.canvas.title, '对比利润表 (Comparative Income Statement)');
+  assert.equal(res.data.canvas.kpis[0].label, '营业收入');
+  assert.equal(res.data.canvas.kpis[3].label, '净利润');
+
+  // Verify deterministic fallback when remaining governance is below synthesis threshold
+  env.resetGovernance(600);
+  let callNum = 0;
+  env.setLlmHandler((opts) => {
+    callNum++;
+    if (callNum === 1) {
+      return {
+        text: '',
+        model: opts.modelFamily,
+        toolCalls: [{ name: 'run_financial_report', parameters: { reportType: 'comparative_income_statement', startDate: '2026', compareStartDate: '2025' } }],
+        citations: []
+      };
+    }
+    // Drain remaining governance after tool call so plain-text synthesis cannot run
+    env.resetGovernance(50);
+    return { text: '', model: opts.modelFamily, toolCalls: [], citations: [] };
+  });
+  const lowGovRes = router.handleRequest({ action: 'chat_send', payload: { message: '查询利润表' } });
+  assert.equal(lowGovRes.ok, true);
+  assert.notEqual(lowGovRes.data.assistantMessage.content, '已完成处理。');
+  assert.ok(lowGovRes.data.assistantMessage.content.includes('营业收入'));
+  assert.ok(lowGovRes.data.assistantMessage.content.includes('/app/reporting/reportrunner.nl?cr=-200'));
+});

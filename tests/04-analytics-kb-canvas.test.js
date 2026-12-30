@@ -428,6 +428,8 @@ test('getFinancialVariance supports simulator mode, real NetSuite budget mode, a
     assert.equal(fbVar.rows[0].direction, '有利');
     assert.ok(fbVar.summary.caveats.some((c) => c.includes('预算表')));
     assert.ok(queries.some((q) => q.includes('FROM budget')));
+    assert.ok(queries.some((q) => q.includes('transactionaccountingline') && q.includes("t.voided = 'F'")), 'getFinancialVariance must use transactionaccountingline and t.voided = F');
+    assert.equal(queries.some((q) => /t\.void\s*=/i.test(q)), false, 'must never query invalid column t.void');
 
     // Real NetSuite budget hit (Pattern A)
     env.modules['N/query'].runSuiteQL = ({ query }) => {
@@ -614,3 +616,174 @@ test('real NetSuite SuiteQL filters use BUILTIN.CF composite status codes, zero-
     env.modules['N/search'].create = origSearchCreate;
   }
 });
+
+test('runFinancialReport supports simulator comparative P&L, real GL comparative Income Statement with consolidatedexchangerate, empty-period discovery, Balance Sheet, Trial Balance, and buildFinancialStatementCanvas', () => {
+  const { env, analytics, canvas } = setup();
+
+  // Simulator comparative P&L with year shorthand
+  const simPnl = analytics.runFinancialReport({
+    reportType: 'comparative_income_statement',
+    startDate: '2026',
+    compareStartDate: '2025'
+  });
+  assert.equal(simPnl.ok, true);
+  assert.equal(simPnl.reportType, 'comparative_income_statement');
+  assert.equal(simPnl.nativeReportUrl, '/app/reporting/reportrunner.nl?cr=-200');
+  assert.ok(simPnl.rowCount >= 1);
+  assert.equal(simPnl.summary.startDate, '2026-01-01');
+  assert.equal(simPnl.summary.endDate, '2026-12-31');
+  assert.equal(simPnl.summary.compareStartDate, '2025-01-01');
+  assert.equal(simPnl.summary.compareEndDate, '2025-12-31');
+
+  const origAcct = env.modules['N/runtime'].accountId;
+  const origRun = env.modules['N/query'].runSuiteQL;
+  env.modules['N/runtime'].accountId = 'TD3134567';
+  const queries = [];
+
+  try {
+    // 1. Real NetSuite GL comparative P&L (2024 vs 2023) with debit_amt/credit_amt + OneWorld consolidatedexchangerate
+    env.modules['N/query'].runSuiteQL = ({ query }) => {
+      queries.push(query);
+      if (query.includes('FROM subsidiary')) {
+        return {
+          asMappedResults: () => [
+            { id: 1, name: 'Parent Co', currency: 1, parent: null, iselimination: 'F' },
+            { id: 2, name: 'China Sub', currency: 2, parent: 1, iselimination: 'F' },
+            { id: 3, name: 'Elimination', currency: 1, parent: 1, iselimination: 'T' }
+          ]
+        };
+      }
+      if (query.includes('FROM accountingperiod')) {
+        return { asMappedResults: () => [{ periodname: 'Dec 2024' }] };
+      }
+      if (query.includes('2024-01-01')) {
+        return {
+          asMappedResults: () => [
+            { account_id: 10, acctnumber: '4000', acctname: 'Product Revenue', accttype: 'Income', debit_amt: 5000, credit_amt: 205000 },
+            { account_id: 20, acctnumber: '5000', acctname: 'COGS', accttype: 'COGS', debit_amt: 82000, credit_amt: 2000 },
+            { account_id: 30, acctnumber: '6000', acctname: 'Operating Expense', accttype: 'Expense', debit_amt: 40000, credit_amt: 0 }
+          ]
+        };
+      }
+      if (query.includes('2023-01-01')) {
+        return {
+          asMappedResults: () => [
+            { account_id: 10, acctnumber: '4000', acctname: 'Product Revenue', accttype: 'Income', debit_amt: 0, credit_amt: 150000 },
+            { account_id: 20, acctnumber: '5000', acctname: 'COGS', accttype: 'COGS', debit_amt: 60000, credit_amt: 0 },
+            { account_id: 30, acctnumber: '6000', acctname: 'Operating Expense', accttype: 'Expense', debit_amt: 35000, credit_amt: 0 }
+          ]
+        };
+      }
+      return { asMappedResults: () => [] };
+    };
+
+    const pnl = analytics.runFinancialReport({ startDate: '2024', compareStartDate: '2023' });
+    assert.equal(pnl.ok, true);
+    assert.equal(pnl.matched, true);
+    assert.equal(pnl.reportType, 'comparative_income_statement');
+    assert.equal(pnl.summary.revenue, 200000);
+    assert.equal(pnl.summary.cogs, 80000);
+    assert.equal(pnl.summary.grossProfit, 120000);
+    assert.equal(pnl.summary.grossMarginPct, 60);
+    assert.equal(pnl.summary.operatingExpense, 40000);
+    assert.equal(pnl.summary.netIncome, 80000);
+    assert.equal(pnl.summary.netMarginPct, 40);
+    assert.equal(pnl.summary.compareRevenue, 150000);
+    assert.equal(pnl.summary.compareNetIncome, 55000);
+    assert.equal(pnl.summary.revenueVariance, 50000);
+    assert.equal(pnl.summary.revenueVariancePct, 33.3);
+    assert.equal(pnl.summary.netIncomeVariance, 25000);
+    assert.equal(pnl.summary.consolidatedUsed, true);
+    assert.equal(pnl.nativeReportUrl, '/app/reporting/reportrunner.nl?cr=-200');
+    assert.ok(queries.some((q) => q.includes('transactionaccountingline') && q.includes("t.voided = 'F'") && q.includes('consolidatedexchangerate')));
+    assert.equal(queries.some((q) => /t\.void\s*=/i.test(q)), false);
+
+    const pnlCanvas = canvas.buildFinancialStatementCanvas(pnl, 1);
+    assert.ok(pnlCanvas);
+    assert.equal(pnlCanvas.version, 2);
+    assert.equal(pnlCanvas.kpis.length, 4);
+    assert.equal(pnlCanvas.kpis[0].label, '营业收入');
+    assert.equal(pnlCanvas.kpis[1].label, '毛利');
+    assert.equal(pnlCanvas.kpis[3].label, '净利润');
+    assert.equal(pnlCanvas.charts.length, 2);
+    assert.equal(pnlCanvas.table.columns[0].label, '财务分类');
+    assert.equal(pnlCanvas.table.columns[3].label, '本期金额');
+
+    // 2. Empty period triggers automatic available-year discovery
+    env.modules['N/query'].runSuiteQL = ({ query }) => {
+      if (query.includes('FROM subsidiary')) return { asMappedResults: () => [] };
+      if (query.includes('FROM accountingperiod')) return { asMappedResults: () => [] };
+      if (query.includes("AS fiscal_year")) {
+        return {
+          asMappedResults: () => [
+            { fiscal_year: '2026', txn_count: 142, min_date: '2026-01-05', max_date: '2026-12-20' }
+          ]
+        };
+      }
+      return { asMappedResults: () => [] };
+    };
+    const emptyPnl = analytics.runFinancialReport({ startDate: '2024', compareStartDate: '2023' });
+    assert.equal(emptyPnl.ok, true);
+    assert.equal(emptyPnl.matched, false);
+    assert.equal(emptyPnl.rowCount, 0);
+    assert.ok(Array.isArray(emptyPnl.availablePeriods) && emptyPnl.availablePeriods.length === 1);
+    assert.equal(emptyPnl.availablePeriods[0].fiscal_year, '2026');
+    assert.ok(String(emptyPnl.emptyHint || '').includes('2026年'));
+
+    // 3. Balance Sheet + Canvas
+    env.modules['N/query'].runSuiteQL = ({ query }) => {
+      if (query.includes('FROM subsidiary')) return { asMappedResults: () => [] };
+      if (query.includes('FROM accountingperiod')) return { asMappedResults: () => [] };
+      if (query.includes("'Bank'")) {
+        return {
+          asMappedResults: () => [
+            { account_id: 1, acctnumber: '1000', acctname: 'Cash', accttype: 'Bank', debit_amt: 300000, credit_amt: 50000 },
+            { account_id: 2, acctnumber: '2000', acctname: 'AP', accttype: 'AcctPay', debit_amt: 20000, credit_amt: 120000 },
+            { account_id: 3, acctnumber: '3000', acctname: 'Common Stock', accttype: 'Equity', debit_amt: 0, credit_amt: 100000 }
+          ]
+        };
+      }
+      return {
+        asMappedResults: () => [
+          { account_id: 10, acctnumber: '4000', acctname: 'Sales', accttype: 'Income', debit_amt: 0, credit_amt: 50000 }
+        ]
+      };
+    };
+    const bs = analytics.runFinancialReport({ reportType: 'balance_sheet', endDate: '2026-12-31' });
+    assert.equal(bs.ok, true);
+    assert.equal(bs.nativeReportUrl, '/app/reporting/reportrunner.nl?cr=-202');
+    assert.equal(bs.summary.totalAssets, 250000);
+    assert.equal(bs.summary.totalLiabilities, 100000);
+    assert.equal(bs.summary.cumulativeNetIncome, 50000);
+    assert.equal(bs.summary.totalEquity, 150000);
+    assert.equal(bs.summary.balanceCheckDiff, 0);
+    const bsCanvas = canvas.buildFinancialStatementCanvas(bs, 0);
+    assert.equal(bsCanvas.kpis[0].label, '资产总计');
+
+    // 4. Trial Balance + Canvas
+    env.modules['N/query'].runSuiteQL = ({ query }) => {
+      if (query.includes('FROM subsidiary')) return { asMappedResults: () => [] };
+      if (query.includes('FROM accountingperiod')) return { asMappedResults: () => [] };
+      return {
+        asMappedResults: () => [
+          { account_id: 1, acctnumber: '1000', acctname: 'Cash', accttype: 'Bank', debit_amt: 100000, credit_amt: 0 },
+          { account_id: 10, acctnumber: '4000', acctname: 'Sales', accttype: 'Income', debit_amt: 0, credit_amt: 100000 }
+        ]
+      };
+    };
+    const tb = analytics.runFinancialReport({ reportType: 'trial_balance', startDate: '2026-Q1' });
+    assert.equal(tb.ok, true);
+    assert.equal(tb.nativeReportUrl, '/app/reporting/reportrunner.nl?cr=-205');
+    assert.equal(tb.summary.totalDebit, 100000);
+    assert.equal(tb.summary.totalCredit, 100000);
+    assert.equal(tb.summary.outOfBalance, 0);
+    assert.equal(tb.summary.startDate, '2026-01-01');
+    assert.equal(tb.summary.endDate, '2026-03-31');
+    const tbCanvas = canvas.buildFinancialStatementCanvas(tb, 0);
+    assert.equal(tbCanvas.kpis[2].label, '借贷差额');
+  } finally {
+    env.modules['N/runtime'].accountId = origAcct;
+    env.modules['N/query'].runSuiteQL = origRun;
+  }
+});
+

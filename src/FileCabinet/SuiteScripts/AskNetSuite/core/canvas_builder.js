@@ -110,12 +110,182 @@ define([], () => {
     apiversion: 'API 版本',
     upgrade_priority: '升级优先级',
     scriptid: '脚本 ID',
-    scripttype: '脚本类型'
+    scripttype: '脚本类型',
+    section: '财务分类',
+    accttype: '科目类型',
+    current_amount: '本期金额',
+    debit_amount: '借方合计',
+    credit_amount: '贷方合计',
+    net_balance: '净余额'
   };
 
   function readableLabel(key) {
     const k = String(key || '');
     return FIELD_LABELS[k.toLowerCase()] || k;
+  }
+
+  function buildFinancialStatementCanvas(reportResult, previousVersion = 0) {
+    if (!reportResult || !reportResult.summary || !Array.isArray(reportResult.rows) || reportResult.rows.length === 0) {
+      return null;
+    }
+    const s = reportResult.summary;
+    const rows = reportResult.rows;
+    const kpis = [];
+    const charts = [];
+    let columns = [];
+
+    if (s.revenue !== undefined) {
+      const isCmp = s.compareRevenue !== undefined;
+      kpis.push({
+        label: '营业收入',
+        value: formatCompactNumber(s.revenue),
+        sub: isCmp
+          ? `对比 ${formatCompactNumber(s.compareRevenue)}${s.revenueVariancePct !== null && s.revenueVariancePct !== undefined ? ` (${s.revenueVariancePct >= 0 ? '+' : ''}${s.revenueVariancePct}%)` : ''}`
+          : 'Total Revenue',
+        tone: 'positive'
+      });
+      kpis.push({
+        label: '毛利',
+        value: formatCompactNumber(s.grossProfit),
+        sub: `毛利率 ${s.grossMarginPct !== null && s.grossMarginPct !== undefined ? `${s.grossMarginPct}%` : '—'}`,
+        tone: s.grossProfit >= 0 ? 'positive' : 'danger'
+      });
+      kpis.push({
+        label: '营业费用',
+        value: formatCompactNumber(s.operatingExpense),
+        sub: isCmp ? `对比 ${formatCompactNumber(s.compareOperatingExpense)}` : 'Operating Expense',
+        tone: 'neutral'
+      });
+      kpis.push({
+        label: '净利润',
+        value: formatCompactNumber(s.netIncome),
+        sub: `净利率 ${s.netMarginPct !== null && s.netMarginPct !== undefined ? `${s.netMarginPct}%` : '—'}${isCmp ? ` | 对比 ${formatCompactNumber(s.compareNetIncome)}` : ''}`,
+        tone: s.netIncome >= 0 ? 'positive' : 'danger'
+      });
+
+      charts.push({
+        type: 'bar',
+        title: '损益核心指标概览',
+        labels: ['营业收入', '营业成本', '毛利', '营业费用', '净利润'],
+        values: [s.revenue, s.cogs, s.grossProfit, s.operatingExpense, s.netIncome].map((v) => Number(v || 0)),
+        unit: ''
+      });
+      if (isCmp) {
+        charts.push({
+          type: 'bar',
+          title: '两期核心指标对比',
+          labels: ['本期收入', '对比期收入', '本期毛利', '对比期毛利', '本期净利润', '对比期净利润'],
+          values: [s.revenue, s.compareRevenue, s.grossProfit, s.compareGrossProfit, s.netIncome, s.compareNetIncome].map((v) => Number(v || 0)),
+          unit: ''
+        });
+      } else {
+        const top = rows.slice().sort((a, b) => Math.abs(b.amount || 0) - Math.abs(a.amount || 0)).slice(0, 8);
+        if (top.length) {
+          charts.push({
+            type: 'bar',
+            title: '主要科目金额 Top 8',
+            labels: top.map((r) => String(r.acctname || r.acctnumber || '')),
+            values: top.map((r) => Number(r.amount || 0)),
+            unit: ''
+          });
+        }
+      }
+      columns = isCmp
+        ? [
+          { key: 'section', label: '财务分类' },
+          { key: 'acctnumber', label: '科目代码' },
+          { key: 'acctname', label: '科目名称' },
+          { key: 'current_amount', label: '本期金额' },
+          { key: 'compare_amount', label: '对比期金额' },
+          { key: 'variance_amount', label: '变动额' },
+          { key: 'variance_pct', label: '变动%' }
+        ]
+        : [
+          { key: 'section', label: '财务分类' },
+          { key: 'acctnumber', label: '科目代码' },
+          { key: 'acctname', label: '科目名称' },
+          { key: 'amount', label: '金额' }
+        ];
+    } else if (s.totalAssets !== undefined) {
+      kpis.push({ label: '资产总计', value: formatCompactNumber(s.totalAssets), sub: `截至 ${s.asOfDate || ''}`, tone: 'positive' });
+      kpis.push({ label: '负债总计', value: formatCompactNumber(s.totalLiabilities), sub: 'Total Liabilities', tone: 'warning' });
+      kpis.push({ label: '所有者权益', value: formatCompactNumber(s.totalEquity), sub: 'Total Equity', tone: s.totalEquity >= 0 ? 'positive' : 'danger' });
+      kpis.push({ label: '累计净损益', value: formatCompactNumber(s.cumulativeNetIncome), sub: `平衡差额 ${formatCompactNumber(s.balanceCheckDiff)}`, tone: Math.abs(s.balanceCheckDiff || 0) < 0.01 ? 'neutral' : 'warning' });
+      charts.push({
+        type: 'bar',
+        title: '资产负债结构',
+        labels: ['资产总计', '负债总计', '所有者权益'],
+        values: [Number(s.totalAssets || 0), Number(s.totalLiabilities || 0), Number(s.totalEquity || 0)],
+        unit: ''
+      });
+      columns = [
+        { key: 'section', label: '财务分类' },
+        { key: 'acctnumber', label: '科目代码' },
+        { key: 'acctname', label: '科目名称' },
+        { key: 'amount', label: '期末余额' }
+      ];
+    } else if (s.totalDebit !== undefined) {
+      kpis.push({ label: '借方合计', value: formatCompactNumber(s.totalDebit), sub: 'Total Debit', tone: 'neutral' });
+      kpis.push({ label: '贷方合计', value: formatCompactNumber(s.totalCredit), sub: 'Total Credit', tone: 'neutral' });
+      kpis.push({ label: '借贷差额', value: formatCompactNumber(s.outOfBalance), sub: 'Out of Balance', tone: Math.abs(s.outOfBalance || 0) < 0.01 ? 'positive' : 'danger' });
+      kpis.push({ label: '科目数', value: String(s.accountCount || rows.length), sub: 'Accounts', tone: 'neutral' });
+      const top = rows.slice().sort((a, b) => Math.abs(b.net_balance || 0) - Math.abs(a.net_balance || 0)).slice(0, 10);
+      charts.push({
+        type: 'bar',
+        title: '科目净余额 Top 10',
+        labels: top.map((r) => String(r.acctname || r.acctnumber || '')),
+        values: top.map((r) => Number(r.net_balance || 0)),
+        unit: ''
+      });
+      columns = [
+        { key: 'acctnumber', label: '科目代码' },
+        { key: 'acctname', label: '科目名称' },
+        { key: 'accttype', label: '科目类型' },
+        { key: 'debit_amount', label: '借方合计' },
+        { key: 'credit_amount', label: '贷方合计' },
+        { key: 'net_balance', label: '净余额' }
+      ];
+    } else if (s.netIncomeActual !== undefined) {
+      const totalExpActual = Number(s.totalExpenseActual || 0);
+      kpis.push({ label: '本期收入', value: formatCompactNumber(s.totalRevenueActual), sub: `对比 ${formatCompactNumber(s.totalRevenueCompare)}`, tone: 'positive' });
+      kpis.push({ label: '本期成本费用', value: formatCompactNumber(totalExpActual), sub: `对比 ${formatCompactNumber(s.totalExpenseCompare)}`, tone: 'neutral' });
+      kpis.push({ label: '本期净利润', value: formatCompactNumber(s.netIncomeActual), sub: s.scopeLabel || 'Net Income', tone: s.netIncomeActual >= 0 ? 'positive' : 'danger' });
+      kpis.push({ label: '对比净利润', value: formatCompactNumber(s.netIncomeCompare), sub: s.mode === 'budget' ? '预算' : '上期', tone: 'neutral' });
+      const top = rows.slice(0, 10);
+      charts.push({
+        type: 'bar',
+        title: '科目差异 Top 10',
+        labels: top.map((r) => String(r.acctname || r.acctnumber || '')),
+        values: top.map((r) => Number(r.variance_amount || 0)),
+        unit: ''
+      });
+      columns = [
+        { key: 'acctnumber', label: '科目代码' },
+        { key: 'acctname', label: '科目名称' },
+        { key: 'accttype', label: '科目类型' },
+        { key: 'actual_amount', label: '本期实际' },
+        { key: 'compare_amount', label: s.mode === 'budget' ? '预算金额' : '对比期金额' },
+        { key: 'variance_amount', label: '变动额' },
+        { key: 'variance_pct', label: '变动%' },
+        { key: 'direction', label: '方向' }
+      ];
+    } else {
+      return null;
+    }
+
+    const summaryParts = [];
+    if (reportResult.purpose) summaryParts.push(reportResult.purpose);
+    if (s.scopeLabel) summaryParts.push(s.scopeLabel);
+    if (Array.isArray(s.caveats) && s.caveats.length) summaryParts.push(s.caveats.join('；'));
+
+    return normalizeCanvas({
+      title: reportResult.title || '财务报表画布',
+      summary: summaryParts.join(' | '),
+      sourceSql: reportResult.sql || '',
+      kpis,
+      charts,
+      table: { columns, rows }
+    }, { version: previousVersion + 1 });
   }
 
   function buildAutoCanvasFromQuery({ title, summary, rows, sql, previousVersion = 0, labelKey, valueKey }) {
@@ -163,5 +333,5 @@ define([], () => {
     }, { version: previousVersion + 1 });
   }
 
-  return { rowsToCsv, normalizeCanvas, buildAutoCanvasFromQuery };
+  return { rowsToCsv, normalizeCanvas, buildFinancialStatementCanvas, buildAutoCanvasFromQuery };
 });
